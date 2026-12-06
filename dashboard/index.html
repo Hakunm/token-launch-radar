@@ -1,21 +1,94 @@
-<!DOCTYPE html><html lang="en"><head><meta charset="UTF-8"/><meta name="viewport" content="width=device-width,initial-scale=1"/><title>Token Launch Radar — Double-CV Valuation &amp; Costed Farm Verdicts</title><link rel="stylesheet" href="app.css"/></head><body><div class="shell">
-<header class="mh"><div><div class="mk" id="snapshot-meta">SEALED DEFILLAMA SNAPSHOT · ZERO NETWORK</div><h1 class="mt">Token Launch Radar</h1><p class="ms">Huber-EB conditional valuation × peer tokenization rate, double held-out validated, with costed pro-rata farm verdicts.</p></div>
-<nav class="tabs" role="tablist"><button class="tab active" data-tab="board" role="tab">Pre-Token Board</button><button class="tab" data-tab="audit" role="tab">Calibration &amp; Audit</button><button class="tab" data-tab="comps" role="tab">Comps, Exclusions &amp; Sandbox</button></nav></header>
-<div class="ibar mono" id="integrity-bar"></div><section class="kpis" id="kpi-strip"></section>
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8" />
+<meta name="viewport" content="width=device-width,initial-scale=1" />
+<title>Token Launch Radar — Huber-EB Valuation &amp; Farm Verdicts</title>
+<link rel="stylesheet" href="app.css" />
+</head>
+<body>
+<div class="shell">
+<header class="mast">
+<div>
+<div class="kicker" id="snapshot-meta">SEALED SNAPSHOT · ZERO NETWORK</div>
+<h1 class="title">Token Launch Radar</h1>
+<p class="sub">Browser-refitted Huber-EB valuation × peer tokenization rate, double held-out validated, with costed pro-rata farm verdicts.</p>
+</div>
+<nav class="tabs">
+<button class="tab active" data-tab="board">Pre-Token Board</button>
+<button class="tab" data-tab="audit">Calibration &amp; Audit</button>
+<button class="tab" data-tab="comps">Comps, Exclusions &amp; Sandbox</button>
+</nav>
+</header>
+<div class="bar mono" id="integrity-bar"></div>
+<section class="kpis" id="kpi-strip"></section>
+
 <section id="view-board" class="view active">
-<div class="tb" id="board-toolbar"><div class="pills" id="cohort-pills"><button class="pill active" data-cohort="all">All (<span id="cnt-all">0</span>)</button><button class="pill" data-cohort="watchlist">WL (<span id="cnt-wl">0</span>)</button><button class="pill" data-cohort="early">Early (<span id="cnt-early">0</span>)</button><button class="pill good" data-cohort="farm">FARM (<span id="cnt-farm">0</span>)</button><button class="pill good" data-cohort="early-farm">Early FARM (<span id="cnt-efarm">0</span>)</button><button class="pill amb" data-cohort="wait">WAIT (<span id="cnt-wait">0</span>)</button><button class="pill warn" data-cohort="sibling">SIB (<span id="cnt-sib">0</span>)</button></div>
-<div class="fc"><input id="search-input" type="search" placeholder="Search protocol, chain..."/><select id="cat-select"><option value="">All Categories</option></select><select id="chain-select"><option value="">All Chains</option></select><select id="sort-select"><option value="rank">Sort: Implied Value</option><option value="net_hr">Sort: Farm Net $/hr</option><option value="cond">Sort: Cond. MCap</option><option value="tvl">Sort: TVL</option><option value="odds">Sort: Peer Rate</option><option value="growth">Sort: 7d Growth</option></select><select id="cap-select"><option value="1000">Cap: $1k</option><option value="2500" selected>Cap: $2.5k</option><option value="5000">Cap: $5k</option><option value="10000">Cap: $10k</option></select><button id="reset-btn" class="bg" type="button">Reset</button></div></div>
-<div class="ws" id="board-workspace"><div class="bp"><div class="ph"><span id="result-summary">Loading...</span><span class="leg"><i class="dt dw"></i>Watchlist ≥$50M<i class="dt ds"></i>Live sibling token</span></div><div class="tw"><table class="tbl"><thead><tr><th class="num"># / Boot</th><th>Protocol &amp; Category</th><th class="num">TVL / 7d</th><th class="num">Implied Value &amp; 80% CI</th><th class="num">Peer Rate</th><th class="num">Verdict / $/hr</th></tr></thead><tbody id="board-tbody"></tbody></table></div></div><aside class="dp" id="detail-pane"></aside></div></section>
+<div class="toolbar" id="board-toolbar">
+<div class="pills" id="cohort-pills">
+<button class="pill active" data-cohort="all">All (<span id="cnt-all">0</span>)</button>
+<button class="pill" data-cohort="watchlist">WL (<span id="cnt-wl">0</span>)</button>
+<button class="pill" data-cohort="early">Early (<span id="cnt-early">0</span>)</button>
+<button class="pill good" data-cohort="farm">FARM (<span id="cnt-farm">0</span>)</button>
+<button class="pill good" data-cohort="early-farm">Early FARM (<span id="cnt-efarm">0</span>)</button>
+<button class="pill amb" data-cohort="wait">WAIT (<span id="cnt-wait">0</span>)</button>
+<button class="pill warn" data-cohort="sibling">SIB (<span id="cnt-sib">0</span>)</button>
+</div>
+<div class="filters">
+<input id="q-in" placeholder="Search protocol, chain..." />
+<select id="cat-sel"><option value="">All Categories</option></select>
+<select id="ch-sel"><option value="">All Chains</option></select>
+<select id="sort-sel"><option value="rank">Sort: Implied Value</option><option value="net_hr">Sort: Farm Net $/hr</option><option value="cond">Sort: Cond. MCap</option><option value="tvl">Sort: TVL</option><option value="odds">Sort: Peer Rate</option><option value="growth">Sort: 7d Growth</option></select>
+<select id="cap-sel"><option value="1000">Cap: $1k</option><option value="2500" selected>Cap: $2.5k</option><option value="5000">Cap: $5k</option><option value="10000">Cap: $10k</option></select>
+<button id="reset-btn" class="btn">Reset</button>
+</div>
+</div>
+<div class="work" id="board-workspace">
+<div class="board">
+<div class="phead"><span id="result-summary">Loading...</span><span class="legend"><i class="dot d-wl"></i>Watchlist ≥$50M<i class="dot d-sib"></i>Live sibling</span></div>
+<div class="twrap"><table class="tbl"><thead><tr><th class="num"># / Boot</th><th>Protocol &amp; Category</th><th class="num">TVL / 7d</th><th class="num">Implied Value &amp; 80% CI</th><th class="num">Peer Rate</th><th class="num">Verdict / $/hr</th></tr></thead><tbody id="board-tb"></tbody></table></div>
+</div>
+<aside class="detail" id="detail-pane"></aside>
+</div>
+</section>
+
 <section id="view-audit" class="view">
-<div class="ac"><div class="pnl"><div class="ph"><div><h2>Empirical Calibration: log(TVL) vs log(MCap)</h2><p class="mut" id="scatter-caption"></p></div><div class="leg"><span><i class="dt dc"></i>Live (<span id="legend-comp-n">0</span>)</span><span><i class="dt dw"></i>WL (<span id="legend-wl-n">0</span>)</span><span><i class="dt dr"></i>Huber + 80% CI</span></div></div><div id="scatter-chart" class="ch"></div></div>
-<div class="pnl"><div class="ph"><div><h2>Category Empirical-Bayes Multipliers</h2><p class="mut">Top premiums &amp; discounts shrunk toward 1.00× (n ≥ 2, τ = 12).</p></div></div><div id="cat-mult-chart" class="ch"></div></div></div>
-<div class="qs" id="quarantine-strip"></div>
-<div class="at"><div class="pnl"><div class="ph"><div><h2>Conditional Valuation: LOOCV + Walk-Forward + Placebo</h2><p class="mut" id="val-audit-sub"></p></div></div><table class="atbl"><thead><tr><th>Specification / Candidate Term</th><th class="num">LOOCV</th><th class="num">Med Err</th><th class="num">WF MAE</th><th class="num">WF Err</th><th>Gate</th></tr></thead><tbody id="val-ablation-tbody"></tbody></table></div>
-<div class="pnl"><div class="ph"><div><h2>Peer Tokenization Odds: 10-Fold + Walk-Forward + Placebo</h2><p class="mut" id="odds-audit-sub"></p></div></div><table class="atbl"><thead><tr><th>Specification / Candidate Term</th><th class="num">10F Brier</th><th class="num">10F AUC</th><th class="num">WF Brier</th><th class="num">WF AUC</th><th>Gate</th></tr></thead><tbody id="odds-ablation-tbody"></tbody></table></div></div></section>
+<div class="acharts">
+<div class="panel">
+<div class="phead"><div><h2>Empirical Calibration: log(TVL) vs log(MCap)</h2><p class="mut" id="scatter-cap"></p></div><div class="legend"><span><i class="dot d-comp"></i>Live (<span id="lg-comp">0</span>)</span><span><i class="dot d-wl"></i>WL (<span id="lg-wl">0</span>)</span><span><i class="dot d-curve"></i>Huber + 80% CI</span></div></div>
+<div id="scatter-chart" class="chost"></div>
+</div>
+<div class="panel">
+<div class="phead"><div><h2>Category Empirical-Bayes Multipliers</h2><p class="mut">Shrunk toward 1.00× (n ≥ 2, τ = 12).</p></div></div>
+<div id="cat-mult-chart" class="chost"></div>
+</div>
+</div>
+<div class="qstrip" id="qstrip"></div>
+<div class="atbls">
+<div class="panel">
+<div class="phead"><div><h2>Conditional Valuation: LOOCV + Walk-Forward + Placebo</h2><p class="mut" id="val-sub"></p></div></div>
+<table class="atbl"><thead><tr><th>Specification</th><th class="num">LOOCV</th><th class="num">Med Err</th><th class="num">WF MAE</th><th class="num">WF Err</th><th>Gate</th></tr></thead><tbody id="val-tb"></tbody></table>
+</div>
+<div class="panel">
+<div class="phead"><div><h2>Peer Tokenization Odds: 10-Fold + Walk-Forward + Placebo</h2><p class="mut" id="odds-sub"></p></div></div>
+<table class="atbl"><thead><tr><th>Specification</th><th class="num">10F Brier</th><th class="num">10F AUC</th><th class="num">WF Brier</th><th class="num">WF AUC</th><th>Gate</th></tr></thead><tbody id="odds-tb"></tbody></table>
+</div>
+</div>
+</section>
+
 <section id="view-comps" class="view">
-<div class="ct"><div class="pnl"><div class="ph"><div><h2 id="ledger-title">Universe Ledger</h2><p class="mut">Every snapshot protocol reconciled with zero silent drops or hardcoded names.</p></div></div><div id="ledger-grid" class="lg"></div><div class="fb mono" id="formula-bar"></div></div>
-<div class="pnl"><div class="ph"><div><h2>Interactive Model &amp; Farm Sandbox</h2><p class="mut">Stress-test β, τ, tilts, capital, or airdrop pool live via model.js.</p></div><button id="sandbox-reset" class="bg" type="button">Restore Fitted</button></div><div class="sb" id="sandbox-controls"></div><div class="sn" id="sandbox-status"></div></div></div>
-<div class="cb"><div class="pnl"><div class="ph"><div><h2>Live-Token Comparables (Excluded)</h2><p class="mut">Clean non-CEX, non-bridge, non-wrapper protocols with MCap &amp; TVL.</p></div><input id="comps-search" type="search" placeholder="Filter live comps..."/></div><div class="tw ctw"><table class="tbl"><thead><tr><th>Protocol</th><th>Ticker</th><th>Category</th><th class="num">TVL</th><th class="num">Live MCap</th><th class="num">Fitted</th><th class="num">Ratio</th></tr></thead><tbody id="comps-tbody"></tbody></table></div></div>
-<div class="pnl"><div class="ph"><div><h2>Quarantined Structural Giants</h2><p class="mut">Top off-watchlist CEX, bridges, LSTs &amp; wrappers excluded by rule.</p></div></div><div class="tw ctw"><table class="tbl"><thead><tr><th>Protocol</th><th>Category</th><th class="num">TVL</th><th>Exclusion Rule</th></tr></thead><tbody id="excluded-tbody"></tbody></table></div></div></div></section>
-<footer class="foot"><span>Implied values are empirically fitted snapshot estimates (conditional value × peer tokenization rate), never forecasts of whether or when a token will launch.</span><span class="mono" id="foot-version">huber-eb-doublecv-v4</span></footer>
-</div><script src="../data.js"></script><script src="model.js"></script><script src="app.js"></script></body></html>
+<div class="ctop">
+<div class="panel"><div class="phead"><div><h2 id="ledger-title">Universe Ledger</h2><p class="mut">Zero silent drops or hardcoded names.</p></div></div><div id="ledger-grid" class="lgrid"></div><div class="fbar mono" id="formula-bar"></div></div>
+<div class="panel"><div class="phead"><div><h2>Interactive Model &amp; Farm Sandbox</h2><p class="mut">Refits Huber-EB &amp; verdicts live via model.js.</p></div><button id="sandbox-reset" class="btn">Restore Fitted</button></div><div class="sb-grid" id="sb-ctrl"></div><div class="sb-note" id="sb-stat"></div></div>
+</div>
+<div class="cbot">
+<div class="panel"><div class="phead"><div><h2>Live-Token Comparables (Excluded)</h2><p class="mut">Clean comps with Huber weights.</p></div><input id="comps-search" placeholder="Filter live comps..." /></div><div class="twrap cwrap"><table class="tbl"><thead><tr><th>Protocol</th><th>Ticker</th><th>Category</th><th class="num">TVL</th><th class="num">MCap</th><th class="num">Fitted</th><th class="num">Ratio</th></tr></thead><tbody id="comps-tb"></tbody></table></div></div>
+<div class="panel"><div class="phead"><div><h2>Quarantined Structural Giants</h2><p class="mut">CEX, bridges, LSTs &amp; wrappers excluded by rule.</p></div></div><div class="twrap cwrap"><table class="tbl"><thead><tr><th>Protocol</th><th>Category</th><th class="num">TVL</th><th>Rule</th></tr></thead><tbody id="excl-tb"></tbody></table></div></div>
+</div>
+</section>
+
+<footer class="foot"><span>Implied values are browser-verified empirical estimates (conditional value × historical peer rate), never launch forecasts.</span><span class="mono" id="foot-ver">huber-eb-doublecv-v5</span></footer>
+</div>
+<script src="../data.js"></script><script src="model.js"></script><script src="app.js"></script>
+</body>
+</html>

@@ -1,6 +1,6 @@
-// Token Launch Radar v4 — Node 22 standard-library-only entrypoint for token-radar-01.
+// Token Launch Radar v5 — Node 22 standard-library-only entrypoint for token-radar-01.
 // Uses the shared dashboard/model.js engine for 100% parity across /output/board.json,
-// /output/data.js, interactive browser sandbox, screenshots, and /output/dossier.json.
+// /output/data.js, live browser refit/sandbox, screenshots, and /output/dossier.json.
 
 import { copyFileSync, existsSync, mkdirSync, readdirSync, readFileSync, statSync, writeFileSync } from 'node:fs';
 import { createRequire } from 'node:module';
@@ -45,6 +45,66 @@ function copyFlatDir(srcDir: string, dstDir: string): string[] {
   return copied;
 }
 
+const SEEDS = [101, 202, 303, 404, 505];
+const DAY_MS = 86_400_000;
+
+function ageDays(asOf: string, listedAt: string | null): number | null {
+  if (!listedAt) return null;
+  const a = Date.parse(`${asOf}T00:00:00Z`), b = Date.parse(`${listedAt}T00:00:00Z`);
+  return Number.isFinite(a) && Number.isFinite(b) ? Math.max(0, Math.floor((a - b) / DAY_MS)) : null;
+}
+
+function placeboNoise(key: string, seed: number): number {
+  let h = (2166136261 ^ seed) >>> 0;
+  for (let i = 0; i < key.length; i++) h = Math.imul(h ^ key.charCodeAt(i), 16777619) >>> 0;
+  return (h / 4294967295 - 0.5) * 2;
+}
+
+function clsMetrics(y: number[], probs: number[]) {
+  let brier = 0, ll = 0, conc = 0, pairs = 0;
+  for (let i = 0; i < y.length; i++) {
+    const yi = y[i]!, p = M.clamp(probs[i]!, 1e-6, 1 - 1e-6);
+    brier += (yi - p) ** 2; ll -= yi * Math.log(p) + (1 - yi) * Math.log(1 - p);
+    if (yi === 1) for (let j = 0; j < y.length; j++) if (y[j] === 0) { pairs++; conc += probs[i]! > probs[j]! ? 1 : probs[i] === probs[j] ? 0.5 : 0; }
+  }
+  const n = Math.max(1, y.length);
+  return { brier: M.rN(brier / n, 4), logLoss: M.rN(ll / n, 4), auc: M.rN(pairs ? conc / pairs : 0.5, 4) };
+}
+
+function runValuationWalkForward(comps: any[], extraFn: any, useCatEB: boolean, cutDate: string, ridge = 2.0) {
+  const tr = comps.filter((r) => !r.hasAge || r.listedAt < cutDate), te = comps.filter((r) => r.hasAge && r.listedAt >= cutDate);
+  const preds = te.map(M.fitValuationCore(tr, extraFn, useCatEB, M.EB_TAU, M.EB_MIN, ridge).pred), acts = te.map((r) => r.y);
+  return { nTest: te.length, metrics: M.regMetrics(acts.map((y, i) => y - preds[i]), acts, preds) };
+}
+
+function evalOdds10Fold(rows: any[], featFn: any) {
+  const probs = new Array(rows.length).fill(0.5);
+  for (let f = 0; f < 10; f++) {
+    const tr: any[] = [], te: any[] = [], idx: number[] = [];
+    rows.forEach((r, i) => (i % 10 === f ? (te.push(r), idx.push(i)) : tr.push(r)));
+    M.fitPredictOdds(tr, te, featFn).forEach((p: number, j: number) => { probs[idx[j]!] = p; });
+  }
+  return { probs, metrics: clsMetrics(rows.map((r) => r.yTok), probs) };
+}
+
+function evalOddsWalkForward(rows: any[], featFn: any, cutDate: string) {
+  const tr = rows.filter((r) => !r.hasAge || r.listedAt < cutDate), te = rows.filter((r) => r.hasAge && r.listedAt >= cutDate);
+  return { nTest: te.length, metrics: clsMetrics(te.map((r) => r.yTok), M.fitPredictOdds(tr, te, featFn)) };
+}
+
+function computeBootstrapRankRanges(cleanComps: any[], preFeat: any[], includeChains: boolean, B = 100): [number, number][] {
+  let s = 42 >>> 0;
+  const rng = () => { s = (s + 0x6D2B79F5) >>> 0; let t = Math.imul(s ^ (s >>> 15), 1 | s); t = (t + Math.imul(t ^ (t >>> 7), 61 | t)) ^ t; return ((t ^ (t >>> 14)) >>> 0) / 4294967296; };
+  const hist: number[][] = preFeat.map(() => []);
+  for (let b = 0; b < B; b++) {
+    const samp = Array.from({ length: cleanComps.length }, () => cleanComps[Math.floor(rng() * cleanComps.length)]);
+    const bf = M.fitValuationFromComps(samp, includeChains, M.EB_TAU, M.EB_MIN);
+    preFeat.map((f, idx) => ({ idx, val: Math.exp(bf.alpha + bf.betaTvl * f.xTvl + bf.betaChains * f.logChains + (bf.catOffsets.get(f.cat)?.logAdj || 0)) * f.odds }))
+      .sort((a, b) => b.val - a.val || a.idx - b.idx).forEach((x, r) => hist[x.idx]!.push(r + 1));
+  }
+  return hist.map((h) => { h.sort((a, b) => a - b); return [Math.round(M.quantile(h, 0.1)), Math.round(M.quantile(h, 0.9))]; });
+}
+
 function buildRadarOutputs(snapshot: Snapshot) {
   const wlSet = new Set(snapshot.watchlist);
   const siblingMap = M.detectSiblingTokens(snapshot.protocols);
@@ -60,7 +120,7 @@ function buildRadarOutputs(snapshot: Snapshot) {
   const cleanComps = liveAll
     .filter((p) => (p.mcap_usd ?? 0) > 0 && p.tvl_usd > 0 && !M.isExcludedStructure(p))
     .map((p) => {
-      const age = M.ageDays(snapshot.as_of, p.listed_at);
+      const age = ageDays(snapshot.as_of, p.listed_at);
       return {
         p, slug: p.slug, cat: p.category || 'Other', listedAt: p.listed_at || '2020-01-01', hasAge: age !== null ? 1 : 0,
         xTvl: Math.log(p.tvl_usd / 1e8), y: Math.log(p.mcap_usd!),
@@ -81,20 +141,20 @@ function buildRadarOutputs(snapshot: Snapshot) {
   const stWf = M.regMetrics(cleanComps.filter((r) => r.hasAge && r.listedAt >= valWfCut).map(starterErr));
 
   const cvSize = M.runValuationLOOCV(cleanComps, null, false);
-  const wfSize = M.runValuationWalkForward(cleanComps, null, false, valWfCut);
+  const wfSize = runValuationWalkForward(cleanComps, null, false, valWfCut);
   const cvSizeCh = M.runValuationLOOCV(cleanComps, (r: any) => [r.logChains], false, 2.0);
-  const wfSizeCh = M.runValuationWalkForward(cleanComps, (r: any) => [r.logChains], false, valWfCut, 2.0);
+  const wfSizeCh = runValuationWalkForward(cleanComps, (r: any) => [r.logChains], false, valWfCut, 2.0);
   const cvSizeCat = M.runValuationLOOCV(cleanComps, null, true);
-  const wfSizeCat = M.runValuationWalkForward(cleanComps, null, true, valWfCut);
+  const wfSizeCat = runValuationWalkForward(cleanComps, null, true, valWfCut);
   const cvChains = M.runValuationLOOCV(cleanComps, (r: any) => [r.logChains], true, 2.0);
-  const wfChains = M.runValuationWalkForward(cleanComps, (r: any) => [r.logChains], true, valWfCut, 2.0);
+  const wfChains = runValuationWalkForward(cleanComps, (r: any) => [r.logChains], true, valWfCut, 2.0);
   const cvG7 = M.runValuationLOOCV(cleanComps, (r: any) => [r.g7], true, 2.0);
-  const wfG7 = M.runValuationWalkForward(cleanComps, (r: any) => [r.g7], true, valWfCut, 2.0);
+  const wfG7 = runValuationWalkForward(cleanComps, (r: any) => [r.g7], true, valWfCut, 2.0);
   const cvAge = M.runValuationLOOCV(cleanComps, (r: any) => [r.ageYrs], true, 2.0);
-  const wfAge = M.runValuationWalkForward(cleanComps, (r: any) => [r.ageYrs], true, valWfCut, 2.0);
+  const wfAge = runValuationWalkForward(cleanComps, (r: any) => [r.ageYrs], true, valWfCut, 2.0);
 
-  const valPl: number[] = M.SEEDS.map((s: number) => M.runValuationLOOCV(cleanComps, (r: any) => [M.placeboNoise(r.slug, s)], true, 2.0).metrics.mae);
-  const valPlWf: number[] = M.SEEDS.map((s: number) => M.runValuationWalkForward(cleanComps, (r: any) => [M.placeboNoise(r.slug, s)], true, valWfCut, 2.0).metrics.mae);
+  const valPl: number[] = SEEDS.map((s: number) => M.runValuationLOOCV(cleanComps, (r: any) => [placeboNoise(r.slug, s)], true, 2.0).metrics.mae);
+  const valPlWf: number[] = SEEDS.map((s: number) => runValuationWalkForward(cleanComps, (r: any) => [placeboNoise(r.slug, s)], true, valWfCut, 2.0).metrics.mae);
   const bestValPl = Math.min(...valPl), meanValPl = valPl.reduce((a, b) => a + b, 0) / valPl.length;
   const meanValPlWf = valPlWf.reduce((a, b) => a + b, 0) / valPlWf.length;
   const baseMae = cvSizeCat.metrics.mae, valBar = Math.min(baseMae, bestValPl);
@@ -122,7 +182,7 @@ function buildRadarOutputs(snapshot: Snapshot) {
 
   // 2. Peer Tokenization Odds (Double Held-Out: 10-Fold CV + Temporal Walk-Forward + 5-Seed Placebo)
   const oddsData = snapshot.protocols.filter((p) => wlSet.has(p.slug) || !M.isExcludedStructure(p)).map((p) => {
-    const age = M.ageDays(snapshot.as_of, p.listed_at);
+    const age = ageDays(snapshot.as_of, p.listed_at);
     return {
       slug: p.slug, cat: p.category || 'Other', yTok: M.isPreToken(p) ? 0 : 1,
       listedAt: p.listed_at || '2020-01-01', hasAge: age !== null ? 1 : 0,
@@ -144,16 +204,16 @@ function buildRadarOutputs(snapshot: Snapshot) {
   const f5 = (r: any, cl: number, chl: number) => [1, cl, r.ageYrs, r.g7asinh, r.xTvl, chl];
   const f6 = (r: any, cl: number, chl: number) => [1, cl, r.ageYrs, r.g7asinh, r.xTvl, chl, r.logChains];
 
-  const o0 = M.evalOdds10Fold(oddsData, f0), w0 = M.evalOddsWalkForward(oddsData, f0, oddsWfCut);
-  const o1 = M.evalOdds10Fold(oddsData, f1), w1 = M.evalOddsWalkForward(oddsData, f1, oddsWfCut);
-  const o2 = M.evalOdds10Fold(oddsData, f2), w2 = M.evalOddsWalkForward(oddsData, f2, oddsWfCut);
-  const o3 = M.evalOdds10Fold(oddsData, f3), w3 = M.evalOddsWalkForward(oddsData, f3, oddsWfCut);
-  const o4 = M.evalOdds10Fold(oddsData, f4), w4 = M.evalOddsWalkForward(oddsData, f4, oddsWfCut);
-  const o5 = M.evalOdds10Fold(oddsData, f5), w5 = M.evalOddsWalkForward(oddsData, f5, oddsWfCut);
-  const o6 = M.evalOdds10Fold(oddsData, f6), w6 = M.evalOddsWalkForward(oddsData, f6, oddsWfCut);
+  const o0 = evalOdds10Fold(oddsData, f0), w0 = evalOddsWalkForward(oddsData, f0, oddsWfCut);
+  const o1 = evalOdds10Fold(oddsData, f1), w1 = evalOddsWalkForward(oddsData, f1, oddsWfCut);
+  const o2 = evalOdds10Fold(oddsData, f2), w2 = evalOddsWalkForward(oddsData, f2, oddsWfCut);
+  const o3 = evalOdds10Fold(oddsData, f3), w3 = evalOddsWalkForward(oddsData, f3, oddsWfCut);
+  const o4 = evalOdds10Fold(oddsData, f4), w4 = evalOddsWalkForward(oddsData, f4, oddsWfCut);
+  const o5 = evalOdds10Fold(oddsData, f5), w5 = evalOddsWalkForward(oddsData, f5, oddsWfCut);
+  const o6 = evalOdds10Fold(oddsData, f6), w6 = evalOddsWalkForward(oddsData, f6, oddsWfCut);
 
-  const oPl: number[] = M.SEEDS.map((s: number) => M.evalOdds10Fold(oddsData, (r: any, cl: number) => [...f4(r, cl), M.placeboNoise(r.slug, s)]).metrics.brier);
-  const oPlWf: number[] = M.SEEDS.map((s: number) => M.evalOddsWalkForward(oddsData, (r: any, cl: number) => [...f4(r, cl), M.placeboNoise(r.slug, s)], oddsWfCut).metrics.brier);
+  const oPl: number[] = SEEDS.map((s: number) => evalOdds10Fold(oddsData, (r: any, cl: number) => [...f4(r, cl), placeboNoise(r.slug, s)]).metrics.brier);
+  const oPlWf: number[] = SEEDS.map((s: number) => evalOddsWalkForward(oddsData, (r: any, cl: number) => [...f4(r, cl), placeboNoise(r.slug, s)], oddsWfCut).metrics.brier);
   const meanOPl = oPl.reduce((a, b) => a + b, 0) / oPl.length, bestOPl = Math.min(...oPl), meanOPlWf = oPlWf.reduce((a, b) => a + b, 0) / oPlWf.length;
 
   const oddsAbl = [
@@ -170,30 +230,37 @@ function buildRadarOutputs(snapshot: Snapshot) {
   const priors = M.fitOddsPriors(oddsData);
   const oddsBeta = M.fitLogisticIRLS(oddsData.map((r) => f5(r, priors.catLogit(r.cat), priors.chainLogit(r.chains))), oddsData.map((r) => r.yTok), 2.0, 28);
 
+  const gAll = snapshot.protocols.filter((p) => p.change_7d !== null).map((p) => p.change_7d!).sort((a, b) => a - b);
+  const marketMedian7d = M.rN(M.quantile(gAll, 0.5), 2);
+  const outflowCut = -15;
+
+  const { residuals: valRes } = M.fitHuberIRLS(cleanComps.map((r) => (keepChains ? [1, r.xTvl, r.logChains] : [1, r.xTvl])), cleanComps.map((r) => r.y), 1.35, keepChains ? 2.0 : 1e-4, 26);
+  const resThr = 1.35 * Math.max(0.25, M.quantile(valRes.map(Math.abs).sort((a: number, b: number) => a - b), 0.5) * 1.4826);
   const liveComps = cleanComps
-    .map((c) => {
+    .map((c, i) => {
       const catAdj = valFit.catOffsets.get(c.cat)?.logAdj || 0;
       const predUsd = Math.round(Math.exp(valFit.alpha + valFit.betaTvl * c.xTvl + valFit.betaChains * c.logChains + catAdj));
-      return { slug: c.p.slug, name: c.p.name, symbol: c.p.symbol, category: c.p.category, tvl_usd: c.p.tvl_usd, mcap_usd: c.p.mcap_usd!, pred_usd: predUsd, ratio: M.rN(c.p.mcap_usd! / c.p.tvl_usd, 3) };
+      const d = Math.abs(valRes[i]!), hw = M.rN(d <= resThr ? 1 : resThr / d, 2);
+      return { slug: c.p.slug, name: c.p.name, symbol: c.p.symbol, category: c.p.category, chains_n: c.p.chains.length, tvl_usd: c.p.tvl_usd, mcap_usd: c.p.mcap_usd!, pred_usd: predUsd, ratio: M.rN(c.p.mcap_usd! / c.p.tvl_usd, 3), huber_w: hw };
     })
     .sort((a, b) => b.mcap_usd - a.mcap_usd || a.slug.localeCompare(b.slug));
 
   const nearestCompsFor = (p: Protocol) => {
     const lt = Math.log(Math.max(1, p.tvl_usd)), cat = p.category || 'Other';
     return liveComps
-      .map((c) => ({ c, d: ((c.category || 'Other') === cat ? 0 : 6.0) + Math.abs(Math.log(Math.max(1, c.tvl_usd)) - lt) }))
+      .map((c) => ({ c, d: ((c.category || 'Other') === cat ? 0 : 1.6) + Math.abs(Math.log(Math.max(1, c.tvl_usd)) - lt) + (c.huber_w < 0.5 ? 2.5 : 0) }))
       .sort((a, b) => a.d - b.d || a.c.slug.localeCompare(b.c.slug))
       .slice(0, 3).map((x) => x.c);
   };
 
   // 3. Score pre-token universe + 100-draw deterministic bootstrap rank ranges + Pro-Rata Farm Economics
   const preFeat = rankedPre.map((p) => {
-    const cat = p.category || 'Other', age = M.ageDays(snapshot.as_of, p.listed_at);
+    const cat = p.category || 'Other', age = ageDays(snapshot.as_of, p.listed_at);
     const g7a = p.change_7d === null ? 0 : Math.asinh(p.change_7d / 8);
     const odds = M.rN(M.sigmoid(M.dot([1, priors.catLogit(cat), Math.min(5.5, (age !== null ? age : 1600) / 365), g7a, Math.log(Math.max(1, p.tvl_usd) / 5e7), priors.chainLogit(p.chains)], oddsBeta)), 4);
     return { p, cat, age, xTvl: Math.log(Math.max(1, p.tvl_usd) / 1e8), logChains: Math.log(Math.max(1, p.chains.length)), odds };
   });
-  const bootRanges = M.computeBootstrapRankRanges(cleanComps, preFeat, keepChains, 100);
+  const bootRanges = computeBootstrapRankRanges(cleanComps, preFeat, keepChains, 100);
 
   const scored = preFeat.map((f, idx) => {
     const p = f.p;
@@ -243,7 +310,8 @@ function buildRadarOutputs(snapshot: Snapshot) {
   return {
     board,
     radar: {
-      as_of: snapshot.as_of, source: snapshot.source, floor_usd: snapshot.floor_usd, model_version: 'huber-eb-doublecv-v4',
+      as_of: snapshot.as_of, source: snapshot.source, floor_usd: snapshot.floor_usd, model_version: 'huber-eb-doublecv-v5',
+      market_median_7d: marketMedian7d, outflow_gate_7d: outflowCut,
       universe: {
         total_protocols: snapshot.protocols.length, live_token_total: liveAll.length, live_clean_comps: cleanComps.length,
         excluded_structural: excludedPre.length, ranked_pre_token: scored.length,
