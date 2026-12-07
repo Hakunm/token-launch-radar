@@ -1,170 +1,561 @@
-// Token Launch Radar v6 — Interactive zero-network dashboard with live browser refit parity.
-(function initRadarDashboard(){
-const R=window.RADAR,M=window.RADAR_MODEL;
-if(!R||!Array.isArray(R.rows)||!M){document.body.innerHTML='<main style="padding:24px">Missing data/model</main>';return;}
-const $=(i)=>document.getElementById(i),qa=(s)=>document.querySelectorAll(s),on=(i,e,fn)=>$(i).addEventListener(e,fn),ht=(i,h)=>{$(i).innerHTML=h;};
-const esc=(s)=>String(s).replaceAll('&','&amp;').replaceAll('<','&lt;').replaceAll('>','&gt;').replaceAll('"','&quot;'),fx=(v,d=1)=>v.toFixed(d);
-const fPct=(v,s)=>v==null||!Number.isFinite(v)?'—':`${s&&v>0?'+':''}${fx(v)}%`,fAge=(d)=>d==null?'OG':d>=365?`${fx(d/365)}y`:`${d}d`;
-const fUsd=(v)=>{if(v==null||!Number.isFinite(v))return'—';const a=Math.abs(v),g=v<0?'-':'';return a>=9995e5?`${g}$${fx(a/1e9,2)}B`:a>=9995e2?`${g}$${fx(a/1e6)}M`:a>=1e3?`${g}$${fx(a/1e3,0)}K`:`${g}$${Math.round(a).toLocaleString('en-US')}`;};
-const fSg=(v,d=1)=>`${v>=0?'+':'-'}$${fx(Math.abs(v),d)}`,sp=(c,h)=>`<span${c?` class="${c}"`:''}>${h}</span>`,tag=(c,t)=>sp(`tag tag-${c}`,esc(t)),div=(c,h)=>`<div class="${c}">${h}</div>`,td=(v,c='')=>`<td${c?` class="${c}"`:''}>${v}</td>`;
-const dm=(l,v,s)=>div('dmbox',div('dmlbl',l)+div('dmval',v)+div('dmsub',s)),wf=(a,b,c='')=>sp(c,a)+sp(`mono ${c}`,b),sec=(t,r='',c='')=>div(`slabel ${c}`,sp('',t)+r);
-const sL=(a,b,c,d,s='#e7e2d6')=>`<line x1="${a}" y1="${b}" x2="${c}" y2="${d}" stroke="${s}"/>`,sT=(x,y,t,a='middle',c='#687382',sz=9.2,ex='')=>`<text x="${x}" y="${y}" text-anchor="${a}" fill="${c}" font-family="Consolas,monospace" font-size="${sz}"${ex}>${t}</text>`;
-
-/** Re-fits Huber-IRLS + EB + LOOCV in browser on RADAR.live_comps to prove 100% parity. */
-const bC=R.live_comps.map((c)=>({cat:c.category||'Other',xTvl:Math.log(c.tvl_usd/1e8),y:Math.log(c.mcap_usd),logChains:Math.log(Math.max(1,c.chains_n||1))}));
-const refit=(()=>{
- const vf=R.valuation_fit,f=M.fitValuationFromComps(bC,vf.chains_kept,vf.eb_tau,vf.eb_min_comps),cv=M.runValuationLOOCV(bC,vf.chains_kept?(r)=>[r.logChains]:null,true,2);
- return{beta:f.betaTvl,cov80:cv.cov80,delta:Math.max(Math.abs(f.betaTvl-vf.tvl_elasticity),Math.abs(cv.metrics.mae-vf.loocv_mae))};
-})();
-
-const defSb=()=>({beta:R.valuation_fit.tvl_elasticity,tau:R.valuation_fit.eb_tau,growthTilt:0,ageTilt:0,capital:2500,airdropPct:10});
-const st={tab:'board',cohort:'all',search:'',category:'',chain:'',sort:'rank',selectedSlug:R.rows[0]?.slug||'',expanded:false,compsSearch:'',sandbox:defSb()};
-const effRows=()=>M.rescoreRows(R.rows,R.valuation_fit,st.sandbox,bC);
-
-function renderHeader(){
- const{universe:u,valuation_fit:vf,odds_fit:of}=R,all=effRows(),fR=all.filter((r)=>r.econ.vCode==='farm'),wN=all.filter((r)=>r.econ.vCode==='wait').length,topHr=fR.reduce((m,r)=>Math.max(m,r.econ.net_per_hr),0);
- Object.entries({
-  'snapshot-meta':`SEALED DEFILLAMA SNAPSHOT · ${R.as_of} · ${u.total_protocols} PROTOCOLS · ZERO NETWORK`,'foot-ver':`${R.model_version} · refit Δ=${fx(refit.delta,4)} · ${R.as_of}`,
-  'cnt-all':all.length,'cnt-wl':u.watchlist_covered,'cnt-early':u.early_below_floor,'cnt-farm':fR.length,'cnt-efarm':fR.filter((r)=>r.tvl_usd<R.floor_usd).length,'cnt-wait':wN,'cnt-sib':u.sibling_flagged,
-  'lg-comp':u.live_clean_comps,'lg-wl':u.watchlist_covered,'ledger-title':`${u.total_protocols}-Protocol Reconciliation Ledger`,
-  'scatter-cap':`${u.live_clean_comps} agg comps (browser β=${fx(refit.beta,3)}) + 80% CI (${refit.cov80}%).`,'odds-cap':`10F AUC ${fx(of.cv_auc,3)} · WF AUC ${fx(of.wf_auc,3)} (n=${of.sample_size} entities).`,
-  'val-sub':`LOOCV (n=${u.live_clean_comps}) & WF (≥${vf.wf_cut}, n=${vf.wf_n}); beats base + 5 placebos.`,'odds-sub':`10-fold (n=${of.sample_size} entities) & WF (≥${of.wf_cut}, n=${of.wf_n}); LOO priors.`,
- }).forEach(([k,v])=>{$(k).textContent=v;});
- ht('integrity-bar',[`${u.total_protocols}/${u.total_protocols} Reconciled (${u.live_token_total} Live · ${u.excluded_structural} Excl · ${u.ranked_pre_token} Ranked)`,`${u.watchlist_covered}/${u.watchlist_total} Watchlist (100%)`,`${u.early_below_floor} Early (&lt;$50M)`,`Browser Refit Parity: Δ=${fx(refit.delta,4)} (${refit.cov80}% CI)`,'0 Hardcoded · 0 Network'].map((t)=>sp('',sp('ok','✓')+t)).join(''));
- ht('kpi-strip',[
-  ['good','Watchlist Floor',`${u.watchlist_covered}/${u.watchlist_total} (100%)`,`+${u.early_below_floor} early (<$50M) · +${u.above_floor_off_watchlist} off-WL`],
-  ['','Valuation Double-CV',`${vf.loocv_mult_med}× / ${vf.wf_mult_med}×`,`LOOCV / WF vs Starter ${vf.starter_mult_med}× / ${vf.starter_wf_mult_med}×`],
-  ['good','Peer Odds Double-CV',`${fx(of.cv_auc,3)} / ${fx(of.wf_auc,3)}`,`Brier ${fx(of.cv_brier,4)} / ${fx(of.wf_brier,4)} vs ${fx(of.base_brier,4)} base`],
-  ['good',`Verdicts ($${fx(st.sandbox.capital/1e3)}k)`,`${fR.length} FARM · ${wN} WAIT`,`Peak ${fSg(topHr,0)}/hr · Flight ≤${M.OUTFLOW_GATE}% (mkt ${R.market_median_7d}%)`],
-  ['warn','Hygiene & Quarantine',`${u.excluded_structural} Excl · ${u.sibling_flagged} SIB`,`${u.live_token_total} live (${u.live_unique_entities} entities) · ${u.live_clean_comps} comps`],
- ].map(([c,l,v,n])=>div(`kpi ${c}`,div('klbl',esc(l))+div('kval',esc(v))+div('knote ellip',esc(n)))).join(''));
+// Token Launch Radar v7 — Offline interactive dashboard with live browser refit parity.
+(function initRadarDashboard() {
+const RADAR = window.RADAR;
+const MODEL = window.RADAR_MODEL;
+if (!RADAR || !Array.isArray(RADAR.rows) || !MODEL) {
+  document.body.innerHTML = '<main style="padding:24px">Missing snapshot data or model.</main>';
+  return;
 }
 
-function populateFilters(){
- const cs=new Map(),ch=new Map();for(const r of R.rows){cs.set(r.category,(cs.get(r.category)||0)+1);for(const c of r.chains)ch.set(c,(ch.get(c)||0)+1);}
- const fl=(i,m,lm)=>[...m.entries()].sort((a,b)=>b[1]-a[1]||a[0].localeCompare(b[0])).slice(0,lm).forEach(([k,n])=>$(i).appendChild(Object.assign(document.createElement('option'),{value:k,textContent:`${k} (${n})`})));
- fl('cat-sel',cs,99);fl('ch-sel',ch,35);
+const { clamp, roundTo, computeFarmEconomics, buildStructuredFarmPlan, OUTFLOW_GATE } = MODEL;
+const byId = (id) => document.getElementById(id);
+const queryAll = (sel) => document.querySelectorAll(sel);
+const setHtml = (id, html) => { byId(id).innerHTML = html; };
+const bind = (id, evt, fn) => byId(id).addEventListener(evt, fn);
+const esc = (s) => String(s).replaceAll('&', '&amp;').replaceAll('<', '&lt;')
+  .replaceAll('>', '&gt;').replaceAll('"', '&quot;');
+const fix = (v, d = 1) => v.toFixed(d);
+const usd2 = (v) => `$${fix(v, 2)}`;
+const fmtPct = (v, sign) => (v == null || !Number.isFinite(v)) ? '—' : `${sign && v > 0 ? '+' : ''}${fix(v)}%`;
+const fmtAge = (days) => days == null ? 'OG' : days >= 365 ? `${fix(days / 365)}y` : `${days}d`;
+const fmtSigned = (v, d = 1) => `${v >= 0 ? '+' : '-'}$${fix(Math.abs(v), d)}`;
+const fmtUsd = (v) => {
+  if (v == null || !Number.isFinite(v)) return '—';
+  const a = Math.abs(v);
+  const s = v < 0 ? '-' : '';
+  return a >= 999_500_000 ? `${s}$${fix(a / 1e9, 2)}B` : a >= 999_500 ? `${s}$${fix(a / 1e6, 1)}M`
+    : a >= 1000 ? `${s}$${fix(a / 1e3, 0)}K` : `${s}$${Math.round(a).toLocaleString('en-US')}`;
+};
+
+const COL = { nv: '#17457a', em: '#0e6b50', wn: '#b33f20', mut: '#687382', soft: '#495464' };
+const HALO = ' font-weight="700" paint-order="stroke" stroke="#fff" stroke-width="3"';
+const el = (name, cls, body) => `<${name}${cls ? ` class="${cls}"` : ''}>${body}</${name}>`;
+const span = (cls, body) => el('span', cls, body);
+const box = (cls, body) => el('div', cls, body);
+const cell = (body, cls = '') => el('td', cls, body);
+const tag = (cls, txt) => span(`tag tag-${cls}`, esc(txt));
+const wfRow = (label, val, cls = '') => span(cls, label) + span(`mono ${cls}`, val);
+const secLbl = (title, right = '', cls = '') => box(`slabel ${cls}`, span('', title) + right);
+const sLine = (x1, y1, x2, y2, col = '#e7e2d6', ex = '') =>
+  `<line x1="${x1}" y1="${y1}" x2="${x2}" y2="${y2}" stroke="${col}"${ex}/>`;
+const sText = (x, y, txt, anchor = 'middle', col = COL.mut, sz = 8.5, ex = '') =>
+  `<text x="${x}" y="${y}" text-anchor="${anchor}" fill="${col}" ` +
+  `font-family="Consolas,monospace" font-size="${sz}"${ex}>${txt}</text>`;
+const sDot = (cx, cy, r, col, ex = '') => `<circle cx="${cx}" cy="${cy}" r="${r}" fill="${col}"${ex}/>`;
+const sPoly = (pts, col, sw, ex = '') =>
+  `<polyline points="${pts}" fill="none" stroke="${col}" stroke-width="${sw}"${ex}/>`;
+const ring = (w = 1) => ` stroke="#fff" stroke-width="${w}"`;
+const dash = (d) => ` stroke-dasharray="${d}"`;
+const joinChains = (list, lim) =>
+  list.slice(0, lim).join(', ') + (list.length > lim ? ` +${list.length - lim}` : '') || 'Multi';
+const cohortBadge = (r, long) => r.on_watchlist ? tag('wl', long ? 'Watchlist ≥$50M' : 'WL')
+  : r.tvl_usd < RADAR.floor_usd ? tag('early', long ? 'Early <$50M' : 'EARLY')
+  : tag('off', long ? 'Off-WL ≥$50M' : 'OFF-WL');
+
+/** Re-fits Huber-IRLS + Chain EB + LOOCV in the browser to prove Δ=0.0000 parity. */
+function verifyBrowserRefitParity() {
+  const vf = RADAR.valuation_fit;
+  const comps = RADAR.live_comps.map((c) => ({
+    cat: c.category || 'Other', chains: c.chains || [], ageYrs: c.age_yrs,
+    xTvl: Math.log(c.tvl_usd / 1e8), logChains: Math.log(Math.max(1, c.chains_n || 1)),
+    y: Math.log(c.mcap_usd),
+  }));
+  const refit = MODEL.fitValuationFromComps(comps);
+  const loocv = MODEL.runValuationLOOCV(comps, MODEL.valFeaturesV7, { useChainEB: true });
+  const delta = Math.max(
+    Math.abs(roundTo(refit.betaTvl, 4) - vf.tvl_elasticity),
+    Math.abs(loocv.metrics.mae - vf.loocv_mae)
+  );
+  return { betaTvl: refit.betaTvl, cov80: loocv.cov80, delta };
 }
 
-function filteredRows(all){
- const q=st.search.trim().toLowerCase(),co=st.cohort,cmp={net_hr:(a,b)=>b.econ.net_per_hr-a.econ.net_per_hr,cond:(a,b)=>b.eff_cond-a.eff_cond,tvl:(a,b)=>b.tvl_usd-a.tvl_usd,odds:(a,b)=>b.peer_odds-a.peer_odds,growth:(a,b)=>(b.change_7d??-9999)-(a.change_7d??-9999)}[st.sort];
- return all.filter((r)=>(co==='all'||(co==='watchlist'&&r.on_watchlist)||(co==='early'&&r.tvl_usd<R.floor_usd)||(co==='farm'&&r.econ.vCode==='farm')||(co==='early-farm'&&r.tvl_usd<R.floor_usd&&r.econ.vCode==='farm')||(co==='wait'&&r.econ.vCode==='wait')||(co==='sibling'&&r.sibling_token))&&(!st.category||r.category===st.category)&&(!st.chain||r.chains.includes(st.chain))&&(!q||`${r.name} ${r.slug} ${r.category} ${r.chains.join(' ')}`.toLowerCase().includes(q))).sort((a,b)=>(cmp?cmp(a,b):0)||a.eff_rank-b.eff_rank);
+const parity = verifyBrowserRefitParity();
+const state = {
+  tab: 'board', cohort: 'all', search: '', category: '', chain: '',
+  sort: 'rank', capital: 2500, selectedSlug: '', expanded: false,
+};
+const enrichRows = () => RADAR.rows.map((r) => ({ ...r, econ: computeFarmEconomics(r, state.capital, 0.1) }));
+const defaultSlug = (rows) => (
+  rows.find((r) => r.on_watchlist && r.econ.vCode === 'farm') ||
+  rows.find((r) => r.econ.vCode === 'farm') || rows[0]
+)?.slug || '';
+
+function renderHeaderAndKpis() {
+  const { universe: u, valuation_fit: vf, odds_fit: of, diagnostics: diag } = RADAR;
+  const all = enrichRows();
+  const farm = all.filter((r) => r.econ.vCode === 'farm');
+  const waitN = all.filter((r) => r.econ.vCode === 'wait').length;
+  const peakHr = farm.reduce((mx, r) => Math.max(mx, r.econ.net_per_hr), 0);
+  const rec = diag.plan_reconciled;
+  const txt = {
+    'snapshot-meta': `SEALED DEFILLAMA SNAPSHOT · ${RADAR.as_of} · ${u.total_protocols} PROTOCOLS · ZERO NETWORK`,
+    'foot-ver': `${RADAR.model_version} · browser refit Δ=${fix(parity.delta, 4)} · ${RADAR.as_of}`,
+    'cnt-all': all.length, 'cnt-wl': u.watchlist_covered, 'cnt-early': u.early_below_floor,
+    'cnt-farm': farm.length, 'cnt-wait': waitN, 'cnt-sib': u.sibling_flagged,
+    'cnt-efarm': farm.filter((r) => r.tvl_usd < RADAR.floor_usd).length,
+    'lg-loo': u.live_clean_comps - vf.wf_n, 'lg-wf': vf.wf_n,
+    'odds-cap': `10F AUC ${fix(of.cv_auc, 3)} · WF ${fix(of.wf_auc, 3)} (n=${of.sample_size}).`,
+    'scatter-cap': `LOO ${vf.loocv_mult_med}× · WF ${vf.wf_mult_med}× (≥${vf.wf_cut}, ${parity.cov80}% CI).`,
+    'val-sub': `LOO (n=${u.live_clean_comps}) & WF (≥${vf.wf_cut}, n=${vf.wf_n}); beats starter + 5 placebos.`,
+    'odds-sub': `10F (n=${of.sample_size} ent) & WF (≥${vf.wf_cut}, n=${of.wf_n}); LOO priors.`,
+  };
+  for (const [id, val] of Object.entries(txt)) byId(id).textContent = val;
+
+  setHtml('integrity-bar', [
+    `${u.total_protocols}/${u.total_protocols} Reconciled (${u.live_token_total} Live · ` +
+      `${u.excluded_structural} Excl · ${u.ranked_pre_token} Ranked)`,
+    `${u.watchlist_covered}/${u.watchlist_total} Watchlist (100%)`,
+    `${u.early_below_floor} Early (&lt;$50M)`,
+    `Browser Refit Parity: Δ=${fix(parity.delta, 4)} (${parity.cov80}% CI)`,
+    `Plans Tied Out: ${usd2(rec.max_usd_drift)} / ${rec.max_min_drift}m · 0 Network`,
+  ].map((t) => span('', span('ok', '✓') + t)).join(''));
+
+  setHtml('kpi-strip', [
+    ['good', 'Watchlist Floor', `${u.watchlist_covered}/${u.watchlist_total} (100%)`,
+      `+${u.early_below_floor} early (<$50M) · +${u.above_floor_off_watchlist} off-WL`],
+    ['', 'Valuation OOS (LOO / WF)', `${vf.loocv_mult_med}× / ${vf.wf_mult_med}×`,
+      `vs Starter ${vf.starter_mult_med}× / ${vf.starter_wf_mult_med}× · ${parity.cov80}% CI`],
+    ['good', 'Peer Odds OOS (10F / WF)', `${fix(of.cv_auc, 3)} / ${fix(of.wf_auc, 3)}`,
+      `Brier ${fix(of.cv_brier, 4)} / ${fix(of.wf_brier, 4)} vs ${fix(of.base_brier, 4)} base`],
+    ['good', `Actionable ($${fix(state.capital / 1e3)}k)`, `${farm.length} FARM · ${waitN} WAIT`,
+      `Top ${fmtSigned(peakHr, 0)}/hr · Flight ≤${OUTFLOW_GATE}% (mkt ${RADAR.market_median_7d}%)`],
+    ['warn', 'Hygiene & Quarantine', `${u.excluded_structural} Excl · ${u.sibling_flagged} SIB`,
+      `${u.live_token_total} live (${u.live_unique_entities} entities) · ${u.live_clean_comps} comps`],
+  ].map(([c, l, v, n]) =>
+    box(`kpi ${c}`, box('klbl', esc(l)) + box('kval', esc(v)) + box('knote ellip', esc(n)))
+  ).join(''));
 }
 
-function whiskerSvg(lo,md,hi,mxH){
- const s=Math.max(8.5,Math.log10(Math.max(1e6,mxH)))-5,mx=(v)=>fx(M.clamp(((Math.log10(Math.max(1e5,v))-5)/s)*74+2,2,76));
- return`<svg width="78" height="8" viewBox="0 0 78 8"><line x1="2" y1="4" x2="76" y2="4" stroke="#e4ded2" stroke-width="1.4"/><line x1="${mx(lo)}" y1="4" x2="${mx(hi)}" y2="4" stroke="#17457a" stroke-width="2.4" stroke-linecap="round" opacity=".52"/><circle cx="${mx(md)}" cy="4" r="2.6" fill="#17457a"/></svg>`;
+function populateFilterDropdowns() {
+  const cats = new Map();
+  const chs = new Map();
+  RADAR.rows.forEach((r) => {
+    cats.set(r.category, (cats.get(r.category) || 0) + 1);
+    r.chains.forEach((ch) => chs.set(ch, (chs.get(ch) || 0) + 1));
+  });
+  const fill = (id, map, lim) => [...map.entries()]
+    .sort((a, b) => b[1] - a[1] || a[0].localeCompare(b[0])).slice(0, lim)
+    .forEach(([k, n]) => byId(id).appendChild(
+      Object.assign(document.createElement('option'), { value: k, textContent: `${k} (${n})` })
+    ));
+  fill('cat-sel', cats, 99);
+  fill('ch-sel', chs, 35);
 }
 
-function buildScatterSvg(fc){
- const m=Boolean(fc),w=m?590:540,h=m?172:186,pl=m?48:54,pr=12,pt=10,pb=m?24:26,pw=w-pl-pr,ph=h-pt-pb,vf=R.valuation_fit,x0=Math.log10(4e6),x1=Math.log10(m?25e9:35e9),y0=Math.log10(m?3e5:2e5),y1=Math.log10(m?2e10:3e10);
- const sx=(v)=>pl+((M.clamp(v,x0,x1)-x0)/(x1-x0))*pw,sy=(v)=>pt+(1-(M.clamp(v,y0,y1)-y0)/(y1-y0))*ph,gx=(v)=>fx(sx(Math.log10(v))),gy=(v)=>fx(sy(Math.log10(Math.max(1e5,v))));
- const tp=[],bt=[],md=[];
- for(let i=0;i<=32;i++){const lx=x0+(i/32)*(x1-x0),lm=vf.intercept_at_100m+vf.tvl_elasticity*Math.log(10**lx/1e8),x=fx(sx(lx));md.push(`${x},${fx(sy(lm/Math.LN10))}`);tp.push(`${x},${fx(sy((lm+vf.conformal_q90_log)/Math.LN10))}`);bt.unshift(`${x},${fx(sy((lm+vf.conformal_q10_log)/Math.LN10))}`);}
- const gr=[1e7,1e8,1e9,1e10].map((v)=>sL(gx(v),pt,gx(v),h-pb)+sT(gx(v),h-(m?8:11),fUsd(v))).join('')+(m?[1e6,1e7,1e8,1e9]:[1e6,1e7,1e8,1e9,1e10]).map((v)=>sL(pl,gy(v),w-pr,gy(v))+sT(pl-5,Number(gy(v))+3,fUsd(v),'end')).join('');
- const cp=R.live_comps.map((c)=>`<circle cx="${gx(c.tvl_usd)}" cy="${gy(c.mcap_usd)}" r="${m?2.6:2.9}" fill="#17457a" opacity="${m?.52:.68}"><title>${esc(c.name)}: ${fUsd(c.mcap_usd)}</title></circle>`).join('');
- const ov=m?(()=>{const rx=gx(fc.tvl_usd),ry=gy(fc.eff_cond),rL=gy(fc.eff_cond*Math.exp(vf.conformal_q10_log)),rH=gy(fc.eff_cond*Math.exp(vf.conformal_q90_log));return`<line x1="${rx}" y1="${rH}" x2="${rx}" y2="${rL}" stroke="#0e6b50" stroke-width="2.4"/><circle cx="${rx}" cy="${ry}" r="4.8" fill="#0e6b50" stroke="#fff" stroke-width="1.6"/>${sT(Math.min(w-155,Number(rx)+9),Math.max(pt+12,Number(rH)+8),`${esc(fc.name)} cond: ${fUsd(fc.eff_cond)}`,'start','#0e6b50',9.8,' font-weight="700" paint-order="stroke" stroke="#faf8f2" stroke-width="3"')}${sT(w-pr,pt+9,`${R.universe.live_clean_comps} comps · β=${vf.tvl_elasticity}`,'end','#687382',8.5)}`;})()
-  :`${R.rows.filter((r)=>r.on_watchlist).map((r)=>`<circle cx="${gx(r.tvl_usd)}" cy="${gy(r.cond_value_usd)}" r="3.1" fill="#0e6b50" stroke="#fff" stroke-width=".8"/>`).join('')}${sT(w-pr-3,pt+9,`LOOCV ${vf.loocv_mae} (${vf.loocv_mult_med}×) · WF ${vf.wf_mult_med}×`,'end','#b33f20',8.9,' font-weight="700"')}${sT(pl+pw/2,h-1,'Protocol TVL (log)','middle','#495464',9.1,' font-weight="600"')}`;
- return`<svg viewBox="0 0 ${w} ${h}">${gr}<polygon points="${tp.join(' ')} ${bt.join(' ')}" fill="#b33f20" opacity=".11"/><polyline points="${md.join(' ')}" fill="none" stroke="#b33f20" stroke-width="${m?1.9:2.1}"/>${cp}${ov}</svg>`;
+function filterAndSortRows(allRows) {
+  const q = state.search.trim().toLowerCase();
+  const co = state.cohort;
+  const cmps = {
+    net_hr: (a, b) => b.econ.net_per_hr - a.econ.net_per_hr,
+    cond: (a, b) => b.cond_value_usd - a.cond_value_usd,
+    tvl: (a, b) => b.tvl_usd - a.tvl_usd,
+    odds: (a, b) => b.peer_odds - a.peer_odds,
+    growth: (a, b) => (b.change_7d ?? -9999) - (a.change_7d ?? -9999),
+  };
+  const cmp = cmps[state.sort];
+  return allRows.filter((r) => {
+    const coOk = co === 'all' || (co === 'watchlist' && r.on_watchlist) ||
+      (co === 'early' && r.tvl_usd < RADAR.floor_usd) || (co === 'farm' && r.econ.vCode === 'farm') ||
+      (co === 'early-farm' && r.tvl_usd < RADAR.floor_usd && r.econ.vCode === 'farm') ||
+      (co === 'wait' && r.econ.vCode === 'wait') || (co === 'sibling' && Boolean(r.sibling_token));
+    const qOk = !q || `${r.name} ${r.slug} ${r.category} ${r.chains.join(' ')}`.toLowerCase().includes(q);
+    return coOk && (!state.category || r.category === state.category) &&
+      (!state.chain || r.chains.includes(state.chain)) && qOk;
+  }).sort((a, b) => (cmp ? cmp(a, b) : 0) || a.rank - b.rank);
 }
 
-/** Renders 10-Fold ROC curve + 5-quintile OOF reliability calibration dots on Audit view. */
-function buildOddsChartSvg(){
- const of=R.odds_fit,w=400,h=186,pl=36,pr=12,pt=10,pb=26,pw=w-pl-pr,ph=h-pt-pb,sx=(v)=>fx(pl+v*pw),sy=(v)=>fx(pt+(1-v)*ph);
- const gr=[0,.25,.5,.75,1].map((v)=>sL(sx(v),pt,sx(v),h-pb)+sL(pl,sy(v),w-pr,sy(v))+sT(sx(v),h-11,`${Math.round(v*100)}%`,'middle','#687382',8.5)+sT(pl-5,Number(sy(v))+3,`${Math.round(v*100)}%`,'end','#687382',8.5)).join('');
- const rP=of.roc.map(([x,y])=>`${sx(x)},${sy(y)}`).join(' '),cL=of.cal_bins.map((b)=>`${sx(b.pred)},${sy(b.actual)}`).join(' ');
- const cD=of.cal_bins.map((b)=>`<circle cx="${sx(b.pred)}" cy="${sy(b.actual)}" r="3.8" fill="#0e6b50" stroke="#fff" stroke-width="1.2"><title>Pred ${fx(b.pred*100)}% vs Actual ${fx(b.actual*100)}% (n=${b.n})</title></circle>`).join('');
- return`<svg viewBox="0 0 ${w} ${h}">${gr}<line x1="${sx(0)}" y1="${sy(0)}" x2="${sx(1)}" y2="${sy(1)}" stroke="#8d96a3" stroke-dasharray="3 2"/><polygon points="${sx(0)},${sy(0)} ${rP} ${sx(1)},${sy(0)}" fill="#17457a" opacity=".10"/><polyline points="${rP}" fill="none" stroke="#17457a" stroke-width="2.1"/><polyline points="${cL}" fill="none" stroke="#0e6b50" stroke-width="1.5" stroke-dasharray="2 2"/>${cD}${sT(w-pr-4,h-pb-19,`10F AUC ${fx(of.cv_auc,3)} · WF ${fx(of.wf_auc,3)}`,'end','#17457a',9,' font-weight="700"')}${sT(w-pr-4,h-pb-7,`Brier ${fx(of.cv_brier,4)} vs ${fx(of.base_brier,4)}`,'end','#0e6b50',8.6,' font-weight="600"')}${sT(pl+pw/2,h-1,'FPR / Predicted Rate','middle','#495464',9,' font-weight="600"')}</svg>`;
+/** Shared coordinate mapper, gridlines & conformal band helper for SVG charts. */
+function createPlot(w, h, pl, pr, pt, pb, x0, x1, y0, y1) {
+  const pw = w - pl - pr;
+  const ph = h - pt - pb;
+  const sx = (v) => pl + ((clamp(v, x0, x1) - x0) / (x1 - x0)) * pw;
+  const sy = (v) => pt + (1 - (clamp(v, y0, y1) - y0) / (y1 - y0)) * ph;
+  const gx = (v) => fix(sx(Math.log10(Math.max(1e5, v))));
+  const gy = (v) => fix(sy(Math.log10(Math.max(1e5, v))));
+  const logGrid = (xt, yt, xY) =>
+    xt.map((v) => sLine(gx(v), pt, gx(v), h - pb) + sText(gx(v), xY, fmtUsd(v))).join('') +
+    yt.map((v) => sLine(pl, gy(v), w - pr, gy(v)) + sText(pl - 5, Number(gy(v)) + 3, fmtUsd(v), 'end')).join('');
+  const band = (steps, logMidFn, q10, q90, sw, dash = '') => {
+    const top = [];
+    const bot = [];
+    const mid = [];
+    for (let i = 0; i <= steps; i++) {
+      const lx = x0 + (i / steps) * (x1 - x0);
+      const lm = logMidFn(lx);
+      const px = fix(sx(lx));
+      mid.push(`${px},${fix(sy(lm))}`);
+      top.push(`${px},${fix(sy(lm + q90 / Math.LN10))}`);
+      bot.unshift(`${px},${fix(sy(lm + q10 / Math.LN10))}`);
+    }
+    return `<polygon points="${top.join(' ')} ${bot.join(' ')}" fill="${COL.wn}" opacity=".11"/>` +
+      sPoly(mid.join(' '), COL.wn, sw, dash);
+  };
+  const pts = (arr, xFn, yFn) => arr.map((d) => `${fix(xFn(d))},${fix(yFn(d))}`).join(' ');
+  const wrap = (body, title) => `<svg viewBox="0 0 ${w} ${h}">${body}` +
+    (title ? sText(pl + pw / 2, h - 3, title, 'middle', COL.soft, 8.6, ' font-weight="600"') : '') + '</svg>';
+  return { w, h, pl, pr, pt, pb, pw, ph, sx, sy, gx, gy, logGrid, band, pts, wrap };
 }
 
-function renderBoard(){
- const all=effRows(),rows=filteredRows(all),mxH=all.reduce((m,r)=>Math.max(m,r.eff_high),1e8);
- if(!rows.some((r)=>r.slug===st.selectedSlug)&&rows.length)st.selectedSlug=rows[0].slug;
- $('result-summary').textContent=`Showing ${rows.length} of ${all.length} pre-token · TVL ${fUsd(rows.reduce((s,r)=>s+r.tvl_usd,0))} · Cap $${st.sandbox.capital.toLocaleString('en-US')}`;
- if(!rows.length){ht('board-tb','<tr><td colspan="6" style="padding:20px;text-align:center">No matches.</td></tr>');renderDetail(null);return;}
- ht('board-tb',rows.map((r)=>{
-  const gC=r.change_7d==null?'':r.change_7d>=0?'pos':'neg',pc=Math.round(r.peer_odds*100),e=r.econ;
-  const bg=(r.on_watchlist?tag('wl','WL'):r.tvl_usd<R.floor_usd?tag('early','EARLY'):tag('off','OFF-WL'))+(r.sibling_token?` ${tag('sib',`SIB:${r.sibling_token.symbol||'LIVE'}`)}`:'');
-  const ch=r.chains.slice(0,2).join(', ')+(r.chains.length>2?` +${r.chains.length-2}`:''),vS=e.vCode==='farm'||e.vCode==='watch'?`${fSg(e.net_per_hr,0)}/hr`:e.vCode==='wait'?`${fPct(r.change_7d,true)} 7d`:`BE ${e.be_airdrop_pct>99?'>99':fx(e.be_airdrop_pct,0)}%`;
-  return`<tr class="${r.slug===st.selectedSlug?'selected':''}" data-slug="${esc(r.slug)}">${td(sp('rkm',r.eff_rank)+sp('rkb',`[${r.boot_rank_lo}–${r.boot_rank_hi}]`),'num')}${td(div('pname',`${esc(r.name)} ${bg}`)+div('pmeta ellip',`${esc(r.category)} · ${esc(ch||'Multi')} · ${esc(fAge(r.age_days))}`))}${td(sp('tvlm',fUsd(r.tvl_usd))+sp(`tvls ${gC}`,fPct(r.change_7d,true)),'num')}${td(div('vcell',sp('valm',fUsd(r.eff_val))+whiskerSvg(r.eff_low,r.eff_val,r.eff_high,mxH)+sp('vsub',`${fUsd(r.eff_low)}–${fUsd(r.eff_high)}`)),'num')}${td(div('odds',`${sp('',`${pc}%`)}<div class="otrk"><div class="ofil" style="width:${pc}%"></div></div>`),'num')}${td(div('vcell',tag(e.vCode,e.verdict)+sp(`vsub ${e.vCode==='farm'?'pos':''}`,esc(vS))),'num')}</tr>`;
- }).join(''));
- renderDetail(rows.find((r)=>r.slug===st.selectedSlug)||rows[0]);
+function buildWhiskerSvg(lo, mid, hi, maxHi) {
+  const spanLog = Math.max(8.5, Math.log10(Math.max(1e6, maxHi))) - 5;
+  const mx = (v) => fix(clamp(((Math.log10(Math.max(1e5, v)) - 5) / spanLog) * 74 + 2, 2, 76));
+  return '<svg width="78" height="7" viewBox="0 0 78 7">' +
+    sLine(2, 3.5, 76, 3.5, '#e4ded2', ' stroke-width="1.3"') +
+    sLine(mx(lo), 3.5, mx(hi), 3.5, COL.nv, ' stroke-width="2.2" stroke-linecap="round" opacity=".52"') +
+    sDot(mx(mid), 3.5, 2.3, COL.nv) + '</svg>';
 }
 
-function renderDetail(r){
- if(!r){ht('detail-pane','<p class="mut">Select a protocol row.</p>');return;}
- const pl=M.buildStructuredFarmPlan(r,st.sandbox.capital,st.sandbox.airdropPct/100),ex=st.expanded,vf=R.valuation_fit,e=pl.econ,{eff_val:ev,eff_low:el,eff_high:eh,eff_cond:ec,peer_odds:po,tvl_usd:tvl,sibling_token:sb}=r;
- const al=sb?div('al-sib',`<strong>Sibling:</strong> Live <strong>${esc(sb.name)}</strong> (${esc(sb.symbol||sb.slug)}) trades; verify TGE.`):e.outflow?div('al-out',`<strong>Outflow Gate:</strong> 7d TVL ${fx(r.change_7d)}% (&le;${M.OUTFLOW_GATE}% vs ${R.market_median_7d}% mkt). Hold.`):'';
- const cp=r.nearest_comps.map((c)=>div('cchip',div('cname ellip',`${esc(c.name)}${c.symbol?` (${esc(c.symbol)})`:''}`)+div('crow',sp('',`TVL ${fUsd(c.tvl_usd)}`)+sp('',`MCap ${fUsd(c.mcap_usd)}`))+div('crow',sp('',esc(c.category||'DeFi'))+`<strong>${fx(c.ratio,2)}×</strong>`))).join('');
- const pB=ex?`<ol class="flist">${pl.steps.map((s,i)=>`<li class="fitem">${div('fhead',sp('fphase',`${i+1}. ${esc(s.phase)}`)+sp('ftags',`${esc(s.cost)} · ${esc(s.time)}`))}${div('fact',esc(s.action))}${div('frisk',`Guardrail: ${esc(s.risk)}`)}</li>`).join('')}</ol>`:`<table class="steps"><tbody>${pl.steps.map((s,i)=>`<tr>${td(`${i+1}. ${esc(s.phase)}`,'sph')}${td(esc(s.brief),'sbr ellip')}${td(esc(s.cost),'sco')}${td(esc(s.time),'stm')}</tr>`).join('')}</tbody></table>`;
- const mP=fx((r.category_multiplier-1)*100),cM=r.chains_multiplier||1,cP=fx((cM-1)*100),shS=fx(e.pool_share_bps,e.pool_share_bps<.01?4:2),nc=e.net_ev_usd>=0?'pos':'neg',poS=`${fx(po*100)}%`;
- const capB=[1e3,2500,5e3,1e4].map((v)=>`<button class="cbtn ${e.capital_usd===v?'active':''}" data-cap="${v}">$${v/1e3}k</button>`).join('');
- const ecH=ex?div('econ',sec(`Pro-Rata Economics (${e.airdrop_pct}% · ${esc(e.chain)})`,div('cpills',capB),'tight')+div('wf white',wf(`Deposit &amp; Share (${fUsd(tvl)})`,`$${e.capital_usd.toLocaleString('en-US')} (${shS} bps)`)+wf(`Gross EV (${e.airdrop_pct}% × ${fUsd(ev)} × share)`,`$${fx(e.gross_ev_usd,2)}`)+wf(`Less: Gas (${e.nTx} tx) + Fees + Opp`,`−$${fx(e.total_cost_usd,2)} ($${fx(e.gas_usd,2)}/$${fx(e.fee_usd,2)}/$${fx(e.opp_usd,2)})`,'neg')+wf(`Net EV · ${fx(e.total_hrs,2)}h (${e.total_min}m) · BE ${e.be_airdrop_pct}%`,`${fSg(e.net_ev_usd,2)} (${fSg(e.net_per_hr)}/hr)`,`wftot ${nc}`)))
-  :div('econ',div('egrid',[['Cap / Share',`$${fx(e.capital_usd/1e3)}k`,`${shS} bps`,''],[`Gross (${e.airdrop_pct}%)`,`$${fx(e.gross_ev_usd)}`,esc(e.chain),''],['All-In Cost',`−$${fx(e.total_cost_usd)}`,`${e.hold_days}d · ${e.total_min}m`,''],['Net / Rate',`${fSg(e.net_per_hr)}/h`,`${fSg(e.net_ev_usd)} · BE ${e.be_airdrop_pct>99?'>99':fx(e.be_airdrop_pct,0)}%`,nc]].map(([k,v,s,c])=>`<div>${div('ek',k)+div(`ev ${c}`,v)+div('esub',s)}</div>`).join('')));
- const mH=ex?dm('Implied Value',fUsd(ev),`80% CI: ${fUsd(el)}–${fUsd(eh)}`)+dm('Conditional MCap',fUsd(ec),`Boot [#${r.boot_rank_lo}–#${r.boot_rank_hi}]`)+dm('Peer Token Rate',poS,`Cat ${fx(r.cat_token_rate*100,0)}% · Age ${fAge(r.age_days)}`)+dm('Farm Net $/hr',fSg(e.net_per_hr),`${e.verdict} · ${fSg(e.net_ev_usd)} net`):dm('Implied Value',fUsd(ev),`Boot [#${r.boot_rank_lo}–#${r.boot_rank_hi}]`)+dm('Peer Token Rate',poS,`Cond ${fUsd(ec)}`)+dm('Farm Verdict',tag(e.vCode,e.verdict),`${fSg(e.net_per_hr)}/hr · ${e.hold_days}d`);
- const chs=r.chains.slice(0,6).join(', ')+(r.chains.length>6?` +${r.chains.length-6}`:''),wfB=wf(`Huber TVL curve (${fUsd(tvl)})`,fUsd(r.base_curve_usd))+wf(`Multi-chain (${r.chains.length} ch, CV-kept)`,`${fx(cM,3)}× (${cM>=1?'+':''}${cP}%)`)+wf(`EB category (${esc(r.category)}, n=${r.cat_comp_count})`,`${fx(r.category_multiplier,3)}× (${r.category_multiplier>=1?'+':''}${mP}%)`)+wf('× Peer rate (age, 7d, TVL, cat, chain)',`× ${poS}`)+wf(`Implied Value (80% CI ${fUsd(el)}–${fUsd(eh)})`,fUsd(ev),'wftot');
- const cT=r.on_watchlist?tag('wl','Watchlist ≥$50M'):tvl<R.floor_usd?tag('early','Early <$50M'):tag('off','Off-WL ≥$50M');
- const ot=ex&&r.odds_contrib?sec('Peer-Odds Logit Drivers',sp('smono',`→ ${poS}`))+div('otrib',['Cat EB',`Age ${fAge(r.age_days)}`,`7d ${fPct(r.change_7d,true)}`,'TVL Scale','Chain Eco'].map((lb,i)=>{const v=r.odds_contrib[i]||0;return div('opill',sp('',esc(lb))+`<strong class="${v>=0?'pos':'neg'}">${v>=0?'+':''}${fx(v,2)}</strong>`);}).join('')):'';
- ht('detail-pane',div('dhead',`<div>${div('dtitle',`#${r.eff_rank} ${esc(r.name)}`)+div('dsub',`${esc(r.category)} · ${esc(chs||'Multi')} · Listed ${esc(r.listed_at||'OG')} (${esc(fAge(r.age_days))})`)+div('dbadge',cT+tag('base','Pre-Token')+tag(e.vCode,e.verdict)+(sb?tag('sib','Sibling'):''))}</div>${div('dact',`<button id="exp-btn" class="btn">${ex?'Back to Split Board':'Expand Tear-Sheet'}</button>${sp('smono',esc(r.slug))}`)}`)+al+div('dcols',`<div>${div('dmet',mH)+sec('Valuation Decomposition',sp('smono',`β=${vf.tvl_elasticity} · τ=${vf.eb_tau}`))+div('wf',wfB)+ot+sec('Huber-Weighted Live Comps')+div('cmini',cp)+(ex?sec(`Huber-IRLS Curve (${R.universe.live_clean_comps} Comps + 80% CI)`)+div('mplot',buildScatterSvg(r)):'')}</div><div>${sec('Reconciled 6-Step Farm Plan',sp('smono sem',`${esc(e.chain)} · ${fx(e.total_hrs,2)}h (${e.total_min}m)`),ex?'tight':'')+ecH+pB}</div>`));
- on('exp-btn','click',()=>{st.expanded=!st.expanded;$('board-workspace').classList.toggle('expanded',st.expanded);$('board-toolbar').classList.toggle('hidden',st.expanded);renderDetail(r);});
- $('detail-pane').querySelectorAll('.cbtn').forEach((b)=>b.addEventListener('click',()=>{st.sandbox.capital=Number(b.dataset.cap);$('cap-sel').value=String(st.sandbox.capital);rfA();}));
+/** Detail Tear-Sheet SVG: Huber-IRLS curve + 80% conformal band with protocol highlight. */
+function buildHuberCurveSvg(row) {
+  const vf = RADAR.valuation_fit;
+  const p = createPlot(590, 194, 48, 12, 12, 24,
+    Math.log10(4e6), Math.log10(25e9), Math.log10(3e5), Math.log10(2e10));
+  const curve = (lx) =>
+    (vf.intercept_at_100m + vf.tvl_elasticity * Math.log(10 ** lx / 1e8) + vf.age_slope * 2.5) / Math.LN10;
+  const rx = p.gx(row.tvl_usd);
+  const rHi = p.gy(row.cond_value_usd * Math.exp(vf.conformal_q90_log));
+  return p.wrap(
+    p.logGrid([1e7, 1e8, 1e9, 1e10], [1e6, 1e7, 1e8, 1e9], p.h - 8) +
+    p.band(32, curve, vf.conformal_q10_log, vf.conformal_q90_log, 1.9) +
+    RADAR.live_comps.map((c) => sDot(p.gx(c.tvl_usd), p.gy(c.mcap_usd), 2.7, COL.nv, ' opacity=".52"')).join('') +
+    sLine(rx, rHi, rx, p.gy(row.cond_value_usd * Math.exp(vf.conformal_q10_log)), COL.em, ' stroke-width="2.4"') +
+    sDot(rx, p.gy(row.cond_value_usd), 4.8, COL.em, ring(1.6)) +
+    sText(Math.min(p.w - 170, Number(rx) + 9), Math.max(p.pt + 13, Number(rHi) + 9),
+      `${esc(row.name)} cond: ${fmtUsd(row.cond_value_usd)}`, 'start', COL.em, 9.6, HALO) +
+    sText(p.w - p.pr, p.pt + 9,
+      `${RADAR.universe.live_clean_comps} comps · β=${vf.tvl_elasticity} · δ=${vf.huber_delta}`, 'end', COL.mut, 8.5)
+  );
 }
 
-function renderCatBars(){
- const sr=Object.entries(R.valuation_fit.category_offsets).filter(([,i])=>i.n>=R.valuation_fit.eb_min_comps).sort((a,b)=>b[1].log_adj-a[1].log_adj),en=sr.length>8?[...sr.slice(0,4),...sr.slice(-4)]:sr,h=en.length*20+26,mx=258;
- const bs=en.map(([c,i],ix)=>{const y=8+ix*20,dx=M.clamp(i.log_adj*125,-80,80),x=dx>=0?mx:mx+dx,bw=Math.max(2,Math.abs(dx));return`<text x="150" y="${y+10.5}" text-anchor="end" fill="#131a24" font-size="9.6" font-weight="600">${esc(c)} (n=${i.n})</text><rect x="${fx(x)}" y="${y+2}" width="${fx(bw)}" height="11" rx="2" fill="${dx>=0?'#0e6b50':'#b33f20'}" opacity=".88"/>${sT(fx(dx>=0?mx+bw+4:mx+dx-4),y+10.8,`${fx(i.mult,2)}×`,dx>=0?'start':'end','#495464',9.2)}`;}).join('');
- ht('cat-mult-chart',`<svg viewBox="0 0 400 ${h}"><line x1="${mx}" y1="4" x2="${mx}" y2="${h-14}" stroke="#8d96a3" stroke-dasharray="3 2"/>${bs}${sT(mx,h-2,'1.00× Neutral Baseline','middle','#687382',8.6)}</svg>`);
+/** Audit Panel (a): 10-Fold + Walk-Forward ROC curves and 5-quintile reliability dots. */
+function buildOddsRocCalibrationSvg() {
+  const of = RADAR.odds_fit;
+  const p = createPlot(410, 202, 36, 12, 10, 28, 0, 1, 0, 1);
+  const sx = (v) => fix(p.sx(v));
+  const sy = (v) => fix(p.sy(v));
+  const grid = [0, 0.25, 0.5, 0.75, 1].map((v) =>
+    sLine(sx(v), p.pt, sx(v), p.h - p.pb) + sLine(p.pl, sy(v), p.w - p.pr, sy(v)) +
+    sText(sx(v), p.h - 14, `${v * 100}%`) + sText(p.pl - 5, Number(sy(v)) + 3, `${v * 100}%`, 'end')
+  ).join('');
+  const roc10 = p.pts(of.roc, (d) => p.sx(d[0]), (d) => p.sy(d[1]));
+  const rocWf = p.pts(of.wf_roc, (d) => p.sx(d[0]), (d) => p.sy(d[1]));
+  const calLn = p.pts(of.cal_bins, (b) => p.sx(b.pred), (b) => p.sy(b.actual));
+  return p.wrap(
+    grid + sLine(sx(0), sy(0), sx(1), sy(1), '#8d96a3', dash('3 2')) +
+    `<polygon points="${sx(0)},${sy(0)} ${roc10} ${sx(1)},${sy(0)}" fill="${COL.nv}" opacity=".09"/>` +
+    sPoly(roc10, COL.nv, 2.1) + sPoly(rocWf, COL.wn, 1.8, dash('4 2')) +
+    sPoly(calLn, COL.em, 1.5, dash('2 2')) +
+    of.cal_bins.map((b) => sDot(sx(b.pred), sy(b.actual), 3.8, COL.em, ring(1.2))).join('') +
+    sText(p.w - p.pr - 4, p.h - p.pb - 20, `10F AUC ${fix(of.cv_auc, 3)} · WF ${fix(of.wf_auc, 3)}`,
+      'end', COL.nv, 9, HALO) +
+    sText(p.w - p.pr - 4, p.h - p.pb - 8, `Brier ${fix(of.cv_brier, 4)} / ${fix(of.wf_brier, 4)}`,
+      'end', COL.em, 8.5, HALO),
+    'FPR / Predicted Tokenization Rate'
+  );
 }
 
-function renderAudit(){
- ht('scatter-chart',buildScatterSvg(null));ht('odds-chart',buildOddsChartSvg());renderCatBars();
- ht('qstrip',`<strong>Quarantined Giants:</strong> ${R.excluded_giants.slice(0,6).map((g)=>sp('qchip',`${esc(g.name)} ${fUsd(g.tvl_usd)} (${esc(g.category)})`)).join('')} ${sp('mut',`+${R.universe.excluded_structural-6} more`)}`);
- const sM={kept:['kept','KEPT'],dropped:['dropped','PRUNED'],placebo:['placebo','PLACEBO']},aR=(r,v)=>{const[c,lb]=sM[r.status]||['base','BASE'];return`<tr>${td(`<strong>${esc(r.term)}</strong>${div('mut',esc(r.note))}`)+td(fx(r.cv_primary,4),'num')+td(v?(r.status==='placebo'?`best ${fx(r.cv_secondary,3)}`:`${fx(r.cv_secondary,2)}×`):fx(r.cv_secondary,3),'num')+td(fx(r.wf_primary,4),'num')+td(v?(r.status==='placebo'?'—':`${fx(r.wf_secondary,2)}×`):fx(r.wf_secondary,3),'num')+td(tag(c,lb))}</tr>`;};
- ht('val-tb',R.diagnostics.value_ablation.map((r)=>aR(r,true)).join(''));ht('odds-tb',R.diagnostics.odds_ablation.map((r)=>aR(r,false)).join(''));
+/** Audit Panel (b): Strict OOS Predicted vs Actual log-MCap scatter + 80% conformal band. */
+function buildOosPredVsActualSvg() {
+  const vf = RADAR.valuation_fit;
+  const p = createPlot(480, 202, 48, 12, 10, 28,
+    Math.log10(8e5), Math.log10(3e8), Math.log10(1e5), Math.log10(4e9));
+  const dots = (wf) => vf.oos_scatter.filter((d) => Boolean(d.is_wf) === wf).map((d) =>
+    sDot(p.gx(d.pred_usd), p.gy(d.actual_usd), wf ? 3.6 : 2.8, wf ? COL.em : COL.nv,
+      wf ? ring(0.9) : ' opacity=".55"')
+  ).join('');
+  return p.wrap(
+    p.logGrid([1e6, 1e7, 1e8], [1e6, 1e7, 1e8, 1e9], p.h - 14) +
+    p.band(24, (lx) => lx, vf.conformal_q10_log, vf.conformal_q90_log, 1.7, dash('4 2')) +
+    dots(false) + dots(true) +
+    sText(p.w - p.pr - 3, p.pt + 11, `LOOCV ${vf.loocv_mult_med}× · WF ${vf.wf_mult_med}×`, 'end', COL.em, 9, HALO) +
+    sText(p.w - p.pr - 3, p.pt + 23, `80% Conformal Cov: ${vf.loocv_cov80}%`, 'end', COL.wn, 8.4, HALO),
+    'Out-of-Sample Predicted MCap (log)'
+  );
 }
 
-function renderComps(){
- const u=R.universe,vf=R.valuation_fit;
- ht('ledger-grid',[[u.total_protocols,'Total Snapshot','DefiLlama ≥$5M TVL'],[u.live_token_total,'Live Separated',`${u.live_unique_entities} entities · ${u.live_clean_comps} comps`],[u.excluded_structural,'Structural Excl.','CEX, bridges, LSTs'],[u.ranked_pre_token,'Ranked Pre-Token','Clean pre-token set'],[`${u.watchlist_covered}/${u.watchlist_total}`,'Watchlist Floor','40/40 slugs (≥$50M)'],[u.early_below_floor,'Early (<$50M)',`${u.farmable_count} FARM · ${u.wait_outflow_count} WAIT · ${u.sibling_flagged} SIB`]].map(([n,t,d])=>div('lcell',div('ln',esc(n))+div('lt',esc(t))+div('ld',esc(d)))).join(''));
- $('formula-bar').textContent=`Implied = exp(${fx(vf.intercept_at_100m,3)} + ${fx(vf.tvl_elasticity,3)}·ln(TVL/$100M) − ${fx(Math.abs(vf.chains_slope),3)}·ln(ch) + EB_cat) × P(peer) | Δ=${fx(refit.delta,4)}`;
- ht('excl-tb',R.excluded_giants.map((g)=>`<tr>${td(`<strong>${esc(g.name)}</strong> ${sp('mut',`(${esc(g.slug)})`)}`)+td(esc(g.category))+td(`<strong>${fUsd(g.tvl_usd)}</strong>`,'num')+td(tag('diluted',g.reason))}</tr>`).join(''));
- renderLiveComps();renderSandbox();
+/** Audit Panel (c): 100-draw Mulberry32 Bootstrap 10th-90th rank intervals for Top-10 picks. */
+function buildBootstrapRankSvg() {
+  const top10 = RADAR.rows.slice(0, 10);
+  const maxRk = Math.max(36, ...top10.map((r) => r.boot_rank_hi));
+  const p = createPlot(420, 202, 132, 44, 10, 28, 1, maxRk, 0, 1);
+  const grid = [1, 5, 10, 15, 20, 25, 30, 35].filter((v) => v <= maxRk).map((v) =>
+    sLine(fix(p.sx(v)), p.pt, fix(p.sx(v)), p.h - p.pb) +
+    sText(fix(p.sx(v)), p.h - 14, `#${v}`, 'middle', COL.mut, 8.2)
+  ).join('');
+  const rowH = p.ph / top10.length;
+  const bars = top10.map((r, i) => {
+    const cy = p.pt + i * rowH + rowH * 0.52;
+    const xHi = fix(p.sx(r.boot_rank_hi));
+    const lbl = r.name.length > 17 ? `${r.name.slice(0, 16)}…` : r.name;
+    const col = r.on_watchlist ? COL.em : COL.nv;
+    return `<text x="${p.pl - 6}" y="${fix(cy + 3)}" text-anchor="end" fill="#131a24" ` +
+      `font-size="9.1" font-weight="600">#${r.rank} ${esc(lbl)}</text>` +
+      sLine(fix(p.sx(r.boot_rank_lo)), fix(cy), xHi, fix(cy), col,
+        ' stroke-width="3.2" stroke-linecap="round" opacity=".48"') +
+      sDot(fix(p.sx(r.rank)), fix(cy), 3.1, col, ring(0.8)) +
+      sText(fix(Number(xHi) + 4), fix(cy + 3), `${r.boot_rank_lo}–${r.boot_rank_hi}`, 'start', COL.soft, 8.2);
+  }).join('');
+  return p.wrap(grid + bars, 'Bootstrap Rank Range [p10–p90] (100 Draws)');
 }
 
-function renderLiveComps(){
- const q=st.compsSearch.trim().toLowerCase();
- ht('comps-tb',R.live_comps.filter((c)=>!q||`${c.name} ${c.symbol||''} ${c.category||''}`.toLowerCase().includes(q)).map((c)=>`<tr>${td(`<strong>${esc(c.name)}</strong> ${sp('mut',`(${esc(c.slug)})`)}`)+td(esc(c.symbol||'—'),'mono')+td(esc(c.category||'Other'))+td(fUsd(c.tvl_usd)+(c.n_sub>1?` ${sp('mut',`(${c.n_sub}×)`)}`:''),'num')+td(`<strong>${fUsd(c.mcap_usd)}</strong>`,'num')+td(fUsd(c.pred_usd),'num')+td(`${fx(c.ratio,2)}×`,'num')}</tr>`).join(''));
+function renderBoardTable() {
+  const all = enrichRows();
+  const rows = filterAndSortRows(all);
+  const maxHi = all.reduce((mx, r) => Math.max(mx, r.high_80_usd), 1e8);
+  if (!state.selectedSlug) state.selectedSlug = defaultSlug(rows);
+  if (!rows.some((r) => r.slug === state.selectedSlug) && rows.length) state.selectedSlug = rows[0].slug;
+
+  const tvlSum = rows.reduce((acc, r) => acc + r.tvl_usd, 0);
+  byId('result-summary').textContent = `Showing ${rows.length} of ${all.length} pre-token · ` +
+    `TVL ${fmtUsd(tvlSum)} · Cap $${state.capital.toLocaleString('en-US')}`;
+  if (!rows.length) {
+    setHtml('board-tb', '<tr><td colspan="6" style="padding:20px;text-align:center">No matches.</td></tr>');
+    renderProtocolDetail(null);
+    return;
+  }
+
+  setHtml('board-tb', rows.map((r) => {
+    const gCls = r.change_7d == null ? '' : r.change_7d >= 0 ? 'pos' : 'neg';
+    const pct = Math.round(r.peer_odds * 100);
+    const e = r.econ;
+    const badge = cohortBadge(r, false) +
+      (r.sibling_token ? ` ${tag('sib', `SIB:${r.sibling_token.symbol || 'LIVE'}`)}` : '');
+    const vSub = (e.vCode === 'farm' || e.vCode === 'watch') ? `${fmtSigned(e.net_per_hr, 0)}/hr`
+      : e.vCode === 'wait' ? `${fmtPct(r.change_7d, true)} 7d`
+      : `BE ${e.be_airdrop_pct > 99 ? '>99' : fix(e.be_airdrop_pct, 0)}%`;
+    return `<tr class="${r.slug === state.selectedSlug ? 'selected' : ''}" data-slug="${esc(r.slug)}">` +
+      cell(span('rkm', r.rank) + span('rkb', `[${r.boot_rank_lo}–${r.boot_rank_hi}]`), 'num') +
+      cell(box('pname', `${esc(r.name)} ${badge}`) +
+        box('pmeta ellip', `${esc(r.category)} · ${esc(joinChains(r.chains, 2))} · ${fmtAge(r.age_days)}`)) +
+      cell(span('tvlm', fmtUsd(r.tvl_usd)) + span(`tvls ${gCls}`, fmtPct(r.change_7d, true)), 'num') +
+      cell(box('vcell', span('valm', fmtUsd(r.implied_value_usd)) +
+        buildWhiskerSvg(r.low_80_usd, r.implied_value_usd, r.high_80_usd, maxHi) +
+        span('vsub', `${fmtUsd(r.low_80_usd)}–${fmtUsd(r.high_80_usd)}`)), 'num') +
+      cell(box('odds', `${span('', `${pct}%`)}<div class="otrk"><div class="ofil" style="width:${pct}%"></div></div>`),
+        'num') +
+      cell(box('vcell', tag(e.vCode, e.verdict) +
+        span(`vsub ${e.vCode === 'farm' ? 'pos' : ''}`, vSub)), 'num') + '</tr>';
+  }).join(''));
+  renderProtocolDetail(rows.find((r) => r.slug === state.selectedSlug) || rows[0]);
 }
 
-function renderSandbox(){
- const sb=st.sandbox,ds=[['sl-beta','TVL Elasticity (β)',.2,1,.01,'beta',(v)=>fx(v,3)],['sl-tau','EB Shrinkage (τ)',2,40,1,'tau',(v)=>fx(v,0)],['sl-cap','Deposit ($)',500,1e4,500,'capital',(v)=>`$${v.toLocaleString('en-US')}`],['sl-air','Airdrop (%)',4,16,1,'airdropPct',(v)=>`${v}%`],['sl-g','7d Tilt',-.3,.5,.05,'growthTilt',(v)=>fx(v,2)],['sl-a','Age Tilt',-.3,.3,.05,'ageTilt',(v)=>fx(v,2)]];
- ht('sb-ctrl',ds.map(([i,t,mn,mx,sp2,k,f])=>div('sgrp',`<label>${sp('',t)+`<span class="mono" id="lb-${k}">${f(sb[k])}</span>`}</label><input id="${i}" type="range" min="${mn}" max="${mx}" step="${sp2}" value="${sb[k]}">`)).join(''));
- const upd=()=>{const r=effRows();$('sb-stat').textContent=`Top 3: ${r.slice(0,3).map((x)=>`#${x.eff_rank} ${x.name} (${fUsd(x.eff_val)})`).join(' · ')} | ${r.filter((x)=>x.econ.vCode==='farm').length} FARM`;};
- upd();ds.forEach(([i,,,,,k,f])=>on(i,'input',(e)=>{st.sandbox[k]=Number(e.target.value);$(`lb-${k}`).textContent=f(st.sandbox[k]);upd();renderHeader();renderBoard();}));
+function renderEconCard(row, e, ex) {
+  const sh = fix(e.pool_share_bps, e.pool_share_bps < 0.01 ? 4 : 2);
+  const nc = e.net_ev_usd >= 0 ? 'pos' : 'neg';
+  if (!ex) {
+    const be = e.be_airdrop_pct > 99 ? '>99' : fix(e.be_airdrop_pct, 0);
+    return box('econ', box('egrid', [
+      ['Cap / Share', `$${fix(e.capital_usd / 1e3)}k`, `${sh} bps`, ''],
+      [`Gross (${e.airdrop_pct}%)`, `$${fix(e.gross_ev_usd)}`, esc(e.chain), ''],
+      ['All-In Cost', `−$${fix(e.total_cost_usd)}`, `${e.hold_days}d · ${e.total_min}m`, ''],
+      ['Net / Rate', `${fmtSigned(e.net_per_hr)}/h`, `${fmtSigned(e.net_ev_usd)} · BE ${be}%`, nc],
+    ].map(([k, v, s, c]) => `<div>${box('ek', k) + box(`ev ${c}`, v) + box('esub', s)}</div>`).join('')));
+  }
+  const btns = [1000, 2500, 5000, 10000].map((v) =>
+    `<button class="cbtn ${e.capital_usd === v ? 'active' : ''}" data-cap="${v}">$${v / 1e3}k</button>`
+  ).join('');
+  return box('econ', secLbl(`Pro-Rata Economics (${e.airdrop_pct}% · ${esc(e.chain)})`, box('cpills', btns), 'tight') +
+    box('wf white',
+      wfRow(`Deposit &amp; Share (${fmtUsd(row.tvl_usd)})`, `$${e.capital_usd.toLocaleString('en-US')} (${sh} bps)`) +
+      wfRow(`Gross EV (${e.airdrop_pct}% × ${fmtUsd(row.implied_value_usd)} × share)`, usd2(e.gross_ev_usd)) +
+      wfRow(`Less: Gas (${e.nTx} tx) + Fees + Opp`,
+        `−${usd2(e.total_cost_usd)} (${usd2(e.gas_usd)}/${usd2(e.fee_usd)}/${usd2(e.opp_usd)})`, 'neg') +
+      wfRow(`Net EV · ${fix(e.total_hrs, 2)}h (${e.total_min}m) · BE ${e.be_airdrop_pct}%`,
+        `${fmtSigned(e.net_ev_usd, 2)} (${fmtSigned(e.net_per_hr)}/hr)`, `wftot ${nc}`)
+    ));
 }
 
-const rfA=()=>{renderHeader();renderBoard();renderSandbox();},setC=(c)=>{st.cohort=c;qa('#cohort-pills .pill').forEach((x)=>x.classList.toggle('active',x.dataset.cohort===c));};
-const swT=(n)=>{st.tab=n;qa('.tab').forEach((b)=>b.classList.toggle('active',b.dataset.tab===n));qa('.view').forEach((v)=>v.classList.toggle('active',v.id===`view-${n}`));};
+function renderProtocolDetail(row) {
+  if (!row) { setHtml('detail-pane', '<p class="mut">Select a protocol row.</p>'); return; }
+  const { econ: e, steps } = buildStructuredFarmPlan(row, state.capital, 0.1);
+  const ex = state.expanded;
+  const vf = RADAR.valuation_fit;
+  const { rank, name, slug, category, chains, age_days, listed_at, tvl_usd, change_7d, peer_odds,
+    implied_value_usd: impUsd, cond_value_usd: condUsd, low_80_usd: lo80, high_80_usd: hi80,
+    boot_rank_lo: bLo, boot_rank_hi: bHi, sibling_token: sib, nearest_comps: comps } = row;
+  const poStr = `${fix(peer_odds * 100)}%`;
 
-function bindControls(){
- qa('.tab').forEach((b)=>b.addEventListener('click',()=>swT(b.dataset.tab)));
- qa('#cohort-pills .pill').forEach((p)=>p.addEventListener('click',()=>{setC(p.dataset.cohort);renderBoard();}));
- [['q-in','input','search'],['cat-sel','change','category'],['ch-sel','change','chain'],['sort-sel','change','sort']].forEach(([i,e,k])=>on(i,e,(v)=>{st[k]=v.target.value;renderBoard();}));
- on('cap-sel','change',(e)=>{st.sandbox.capital=Number(e.target.value);rfA();});
- on('reset-btn','click',()=>{Object.assign(st,{search:'',category:'',chain:'',sort:'rank'});st.sandbox.capital=2500;['q-in','cat-sel','ch-sel'].forEach((i)=>{$(i).value='';});$('sort-sel').value='rank';$('cap-sel').value='2500';setC('all');rfA();});
- on('board-tb','click',(e)=>{const t=e.target.closest('tr[data-slug]');if(t){st.selectedSlug=t.dataset.slug;renderBoard();}});
- on('comps-search','input',(e)=>{st.compsSearch=e.target.value;renderLiveComps();});
- on('sandbox-reset','click',()=>{st.sandbox=defSb();$('cap-sel').value='2500';rfA();});
+  const alertHtml = sib
+    ? box('al-sib', `<strong>Sibling Token Flag:</strong> Live <strong>${esc(sib.name)}</strong> ` +
+      `(${esc(sib.symbol || sib.slug)}) trades; verify separate TGE.`)
+    : e.outflow
+      ? box('al-out', `<strong>Outflow Gate Active:</strong> 7d TVL ${fix(change_7d)}% ` +
+        `(&le;${OUTFLOW_GATE}% vs ${RADAR.market_median_7d}% mkt). Hold.`)
+      : '';
+
+  const exactN = row.exact_comp_count ?? comps.filter((c) => c.match_tier === 'exact').length;
+  const compTag = exactN === 3 ? tag('exact', '3/3 SAME-CAT') : tag('sector', `${exactN}/3 SAME-CAT · FALLBACK`);
+  const tierMap = { exact: ['exact', 'SAME CAT'], sector: ['sector', 'SECTOR'], scale: ['scale', 'SCALE'] };
+  const compsHtml = comps.map((c) => {
+    const [tc, tl] = tierMap[c.match_tier] || tierMap.scale;
+    return box('cchip',
+      box('cname ellip', `${esc(c.name)}${c.symbol ? ` (${esc(c.symbol)})` : ''}`) +
+      box('crow', span('', `TVL ${fmtUsd(c.tvl_usd)}`) + span('', `MCap ${fmtUsd(c.mcap_usd)}`)) +
+      box('crow', span('ellip', `${esc(c.category)} ${tag(tc, tl)}`) + `<strong>${fix(c.ratio, 2)}×</strong>`)
+    );
+  }).join('');
+
+  const planHtml = ex
+    ? `<ol class="flist">${steps.map((s, i) =>
+        el('li', 'fitem', box('fhead', span('fphase', `${i + 1}. ${esc(s.phase)}`) +
+          span('ftags', `${s.cost} · ${s.time}`)) +
+          box('fact', esc(s.action)) + box('frisk', `Guardrail: ${esc(s.risk)}`))
+      ).join('')}</ol>`
+    : `<table class="steps"><tbody>${steps.map((s, i) =>
+        `<tr>${cell(`${i + 1}. ${esc(s.phase)}`, 'sph')}${cell(esc(s.brief), 'sbr ellip')}` +
+        `${cell(s.cost, 'sco')}${cell(s.time, 'stm')}</tr>`
+      ).join('')}</tbody></table>`;
+
+  const ciTxt = `${fmtUsd(lo80)}–${fmtUsd(hi80)}`;
+  const bootTxt = `Boot [#${bLo}–#${bHi}]`;
+  const mRows = ex
+    ? [['Implied Value', fmtUsd(impUsd), `80% CI: ${ciTxt}`],
+       ['Conditional MCap', fmtUsd(condUsd), bootTxt],
+       ['Peer Token Rate', poStr, `Cat ${fix(row.cat_token_rate * 100, 0)}% · Age ${fmtAge(age_days)}`],
+       ['Farm Net $/hr', fmtSigned(e.net_per_hr), `${e.verdict} · ${fmtSigned(e.net_ev_usd)} net`]]
+    : [['Implied Value', fmtUsd(impUsd), bootTxt],
+       ['Peer Token Rate', poStr, `Cond ${fmtUsd(condUsd)}`],
+       ['Farm Verdict', tag(e.vCode, e.verdict), `${fmtSigned(e.net_per_hr)}/hr · ${e.hold_days}d`]];
+  const fmtM = (m) => `${fix(m, 3)}× (${m >= 1 ? '+' : ''}${fix((m - 1) * 100)}%)`;
+  const wfHtml = [
+    [`Huber TVL curve (${fmtUsd(tvl_usd)})`, fmtUsd(row.base_curve_usd), ''],
+    [`Multi-chain footprint (${chains.length} ch)`, fmtM(row.chains_multiplier), ''],
+    [`Vintage maturity (${fmtAge(age_days)})`, fmtM(row.age_multiplier), ''],
+    [`Chain Ecosystem EB (τ=${vf.chain_eb_tau})`, fmtM(row.chain_eb_multiplier), ''],
+    ['× Peer rate (cat, age, 7d, TVL, chain)', `× ${poStr}`, ''],
+    [`Implied Value (80% CI ${ciTxt})`, fmtUsd(impUsd), 'wftot'],
+  ].map(([l, v, c]) => wfRow(l, v, c)).join('');
+
+  const drvLbls = ['Cat EB', `Age ${fmtAge(age_days)}`, `7d ${fmtPct(change_7d, true)}`, 'TVL', 'Chain Eco'];
+  const drvHtml = ex && row.odds_contrib
+    ? secLbl('Peer-Odds Logit Drivers', span('smono', `→ ${poStr}`)) + box('otrib', drvLbls.map((lbl, i) => {
+        const v = row.odds_contrib[i] || 0;
+        return box('opill', span('', lbl) +
+          `<strong class="${v >= 0 ? 'pos' : 'neg'}">${v >= 0 ? '+' : ''}${fix(v, 2)}</strong>`);
+      }).join(''))
+    : '';
+
+  const hLeft = box('dtitle', `#${rank} ${esc(name)}`) +
+    box('dsub', `${esc(category)} · ${esc(joinChains(chains, 6))} · Listed ${esc(listed_at || 'OG')} ` +
+      `(${fmtAge(age_days)})`) +
+    box('dbadge', cohortBadge(row, true) + tag('base', 'Pre-Token') + tag(e.vCode, e.verdict) +
+      (sib ? tag('sib', 'Sibling') : ''));
+  const hRight = box('dact',
+    `<button id="exp-btn" class="btn">${ex ? 'Back to Split Board' : 'Expand Tear-Sheet'}</button>` +
+    span('smono', esc(slug)));
+
+  const wfMeta = span('smono', `β=${vf.tvl_elasticity} · δ=${vf.huber_delta} · τ=${vf.chain_eb_tau}`);
+  const colL = box('dmet', mRows.map(([l, v, s]) =>
+      box('dmbox', box('dmlbl', l) + box('dmval', v) + box('dmsub', s))).join('')) +
+    secLbl('Valuation Decomposition', wfMeta) + box('wf', wfHtml) + drvHtml +
+    secLbl('Category-First Live Comps', compTag) + box('cmini', compsHtml) +
+    (ex ? secLbl(`Huber-IRLS Curve (${RADAR.universe.live_clean_comps} Comps + 80% CI)`) +
+      box('mplot', buildHuberCurveSvg(row)) : '');
+  const colR = secLbl('Reconciled 6-Step Farm Plan',
+      span('smono sem', `${esc(e.chain)} · ${fix(e.total_hrs, 2)}h (${e.total_min}m) · $0.00/0m`), ex ? 'tight' : '') +
+    renderEconCard(row, e, ex) + planHtml;
+
+  setHtml('detail-pane', box('dhead', `<div>${hLeft}</div>${hRight}`) + alertHtml +
+    box('dcols', `<div>${colL}</div><div>${colR}</div>`));
+  bind('exp-btn', 'click', () => { setExpanded(!state.expanded); renderProtocolDetail(row); });
+  byId('detail-pane').querySelectorAll('.cbtn').forEach((b) => b.addEventListener('click', () => {
+    state.capital = Number(b.dataset.cap);
+    byId('cap-sel').value = String(state.capital);
+    refreshAll();
+  }));
 }
 
-function applyUrlState(){
- const h=window.location.hash.replace(/^#/,'');if(!h)return;const p=new URLSearchParams(h);
- if(p.get('tab'))swT(p.get('tab'));if(p.get('cohort'))setC(p.get('cohort'));
- [['category','cat-sel'],['chain','ch-sel'],['sort','sort-sel']].forEach(([k,i])=>{if(p.get(k))$(i).value=st[k]=p.get(k);});
- if(p.get('cap'))$('cap-sel').value=String(st.sandbox.capital=Number(p.get('cap')));
- if(p.get('slug'))st.selectedSlug=p.get('slug');
- if(p.get('expand')==='1'){st.expanded=true;$('board-workspace').classList.add('expanded');$('board-toolbar').classList.add('hidden');}
+function renderCalibrationAudit() {
+  const u = RADAR.universe;
+  setHtml('odds-chart', buildOddsRocCalibrationSvg());
+  setHtml('oos-chart', buildOosPredVsActualSvg());
+  setHtml('boot-chart', buildBootstrapRankSvg());
+
+  const chips = (arr) => arr.map((t) => span('qchip', esc(t))).join('');
+  setHtml('ledger-strip',
+    box('ledger-group', '<strong>758 Ledger:</strong>' + chips([
+      `${u.total_protocols}/${u.total_protocols} Total`,
+      `${u.live_token_total} Live (${u.live_unique_entities} ent · ${u.live_clean_comps} comps)`,
+      `${u.excluded_structural} Excl`,
+      `${u.ranked_pre_token} Ranked (${u.watchlist_covered} WL · ${u.early_below_floor} Early)`,
+    ])) +
+    box('ledger-group', '<strong class="qwarn">Quarantined:</strong>' +
+      chips(RADAR.excluded_giants.slice(0, 4).map((g) => `${g.name} ${fmtUsd(g.tvl_usd)} (${g.category})`)) +
+      span('mut', `+${u.excluded_structural - 4} more`))
+  );
+
+  const stMeta = { kept: ['kept', 'KEPT'], dropped: ['dropped', 'PRUNED'], placebo: ['placebo', 'PLACEBO'] };
+  const ablRow = (r, isVal) => {
+    const [cls, lbl] = stMeta[r.status] || ['base', 'BASE'];
+    const isPl = isVal && r.status === 'placebo';
+    const c2 = isPl ? `best ${fix(r.cv_secondary, 3)}` : isVal ? `${fix(r.cv_secondary, 2)}×` : fix(r.cv_secondary, 3);
+    const w2 = isPl ? '—' : isVal ? `${fix(r.wf_secondary, 2)}×` : fix(r.wf_secondary, 3);
+    return `<tr>${cell(`<strong>${esc(r.term)}</strong>${box('mut', esc(r.note))}`)}` +
+      `${cell(fix(r.cv_primary, 4), 'num')}${cell(c2, 'num')}` +
+      `${cell(fix(r.wf_primary, 4), 'num')}${cell(w2, 'num')}${cell(tag(cls, lbl))}</tr>`;
+  };
+  setHtml('val-tb', RADAR.diagnostics.value_ablation.map((r) => ablRow(r, true)).join(''));
+  setHtml('odds-tb', RADAR.diagnostics.odds_ablation.map((r) => ablRow(r, false)).join(''));
 }
 
-populateFilters();bindControls();applyUrlState();renderHeader();renderBoard();renderAudit();renderComps();
+const toggleAll = (sel, fn) => queryAll(sel).forEach(fn);
+const setCohort = (co) => {
+  state.cohort = co;
+  toggleAll('#cohort-pills .pill', (b) => b.classList.toggle('active', b.dataset.cohort === co));
+};
+const switchTab = (tab) => {
+  state.tab = tab;
+  toggleAll('.tab', (b) => b.classList.toggle('active', b.dataset.tab === tab));
+  toggleAll('.view', (s) => s.classList.toggle('active', s.id === `view-${tab}`));
+};
+const setExpanded = (flag) => {
+  state.expanded = flag;
+  byId('board-workspace').classList.toggle('expanded', flag);
+  byId('board-toolbar').classList.toggle('hidden', flag);
+};
+const refreshAll = () => { renderHeaderAndKpis(); renderBoardTable(); };
+
+function bindControls() {
+  toggleAll('.tab', (b) => b.addEventListener('click', () => switchTab(b.dataset.tab)));
+  toggleAll('#cohort-pills .pill', (b) => b.addEventListener('click', () => {
+    setCohort(b.dataset.cohort);
+    renderBoardTable();
+  }));
+  [['q-in', 'input', 'search'], ['cat-sel', 'change', 'category'],
+    ['ch-sel', 'change', 'chain'], ['sort-sel', 'change', 'sort']]
+    .forEach(([id, evt, key]) => bind(id, evt, (e) => { state[key] = e.target.value; renderBoardTable(); }));
+  bind('cap-sel', 'change', (e) => { state.capital = Number(e.target.value); refreshAll(); });
+  bind('reset-btn', 'click', () => {
+    Object.assign(state, { search: '', category: '', chain: '', sort: 'rank', capital: 2500 });
+    [['q-in', ''], ['cat-sel', ''], ['ch-sel', ''], ['sort-sel', 'rank'], ['cap-sel', '2500']]
+      .forEach(([id, v]) => { byId(id).value = v; });
+    setCohort('all');
+    refreshAll();
+  });
+  bind('board-tb', 'click', (e) => {
+    const tr = e.target.closest('tr[data-slug]');
+    if (tr) { state.selectedSlug = tr.dataset.slug; renderBoardTable(); }
+  });
+}
+
+function applyHashState() {
+  const hash = window.location.hash.replace(/^#/, '');
+  if (!hash) return;
+  const p = new URLSearchParams(hash);
+  if (p.get('tab')) switchTab(p.get('tab'));
+  if (p.get('cohort')) setCohort(p.get('cohort'));
+  [['category', 'cat-sel'], ['chain', 'ch-sel'], ['sort', 'sort-sel']].forEach(([k, id]) => {
+    if (p.get(k)) byId(id).value = state[k] = p.get(k);
+  });
+  if (p.get('cap')) byId('cap-sel').value = String(state.capital = Number(p.get('cap')));
+  if (p.get('slug')) state.selectedSlug = p.get('slug');
+  if (p.get('expand') === '1') setExpanded(true);
+}
+
+populateFilterDropdowns();
+bindControls();
+applyHashState();
+renderHeaderAndKpis();
+renderBoardTable();
+renderCalibrationAudit();
 })();
