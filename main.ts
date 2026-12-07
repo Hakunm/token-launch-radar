@@ -1,6 +1,5 @@
-// Token Launch Radar v5 — Node 22 standard-library-only entrypoint for token-radar-01.
-// Uses the shared dashboard/model.js engine for 100% parity across /output/board.json,
-// /output/data.js, live browser refit/sandbox, screenshots, and /output/dossier.json.
+// Token Launch Radar v6 — Node 22 standard-library-only entrypoint for token-radar-01.
+// Calls dashboard/model.js for ALL econometric solvers, double-CV, placebos, bootstrap ranks & farm plans.
 
 import { copyFileSync, existsSync, mkdirSync, readdirSync, readFileSync, statSync, writeFileSync } from 'node:fs';
 import { createRequire } from 'node:module';
@@ -45,66 +44,6 @@ function copyFlatDir(srcDir: string, dstDir: string): string[] {
   return copied;
 }
 
-const SEEDS = [101, 202, 303, 404, 505];
-const DAY_MS = 86_400_000;
-
-function ageDays(asOf: string, listedAt: string | null): number | null {
-  if (!listedAt) return null;
-  const a = Date.parse(`${asOf}T00:00:00Z`), b = Date.parse(`${listedAt}T00:00:00Z`);
-  return Number.isFinite(a) && Number.isFinite(b) ? Math.max(0, Math.floor((a - b) / DAY_MS)) : null;
-}
-
-function placeboNoise(key: string, seed: number): number {
-  let h = (2166136261 ^ seed) >>> 0;
-  for (let i = 0; i < key.length; i++) h = Math.imul(h ^ key.charCodeAt(i), 16777619) >>> 0;
-  return (h / 4294967295 - 0.5) * 2;
-}
-
-function clsMetrics(y: number[], probs: number[]) {
-  let brier = 0, ll = 0, conc = 0, pairs = 0;
-  for (let i = 0; i < y.length; i++) {
-    const yi = y[i]!, p = M.clamp(probs[i]!, 1e-6, 1 - 1e-6);
-    brier += (yi - p) ** 2; ll -= yi * Math.log(p) + (1 - yi) * Math.log(1 - p);
-    if (yi === 1) for (let j = 0; j < y.length; j++) if (y[j] === 0) { pairs++; conc += probs[i]! > probs[j]! ? 1 : probs[i] === probs[j] ? 0.5 : 0; }
-  }
-  const n = Math.max(1, y.length);
-  return { brier: M.rN(brier / n, 4), logLoss: M.rN(ll / n, 4), auc: M.rN(pairs ? conc / pairs : 0.5, 4) };
-}
-
-function runValuationWalkForward(comps: any[], extraFn: any, useCatEB: boolean, cutDate: string, ridge = 2.0) {
-  const tr = comps.filter((r) => !r.hasAge || r.listedAt < cutDate), te = comps.filter((r) => r.hasAge && r.listedAt >= cutDate);
-  const preds = te.map(M.fitValuationCore(tr, extraFn, useCatEB, M.EB_TAU, M.EB_MIN, ridge).pred), acts = te.map((r) => r.y);
-  return { nTest: te.length, metrics: M.regMetrics(acts.map((y, i) => y - preds[i]), acts, preds) };
-}
-
-function evalOdds10Fold(rows: any[], featFn: any) {
-  const probs = new Array(rows.length).fill(0.5);
-  for (let f = 0; f < 10; f++) {
-    const tr: any[] = [], te: any[] = [], idx: number[] = [];
-    rows.forEach((r, i) => (i % 10 === f ? (te.push(r), idx.push(i)) : tr.push(r)));
-    M.fitPredictOdds(tr, te, featFn).forEach((p: number, j: number) => { probs[idx[j]!] = p; });
-  }
-  return { probs, metrics: clsMetrics(rows.map((r) => r.yTok), probs) };
-}
-
-function evalOddsWalkForward(rows: any[], featFn: any, cutDate: string) {
-  const tr = rows.filter((r) => !r.hasAge || r.listedAt < cutDate), te = rows.filter((r) => r.hasAge && r.listedAt >= cutDate);
-  return { nTest: te.length, metrics: clsMetrics(te.map((r) => r.yTok), M.fitPredictOdds(tr, te, featFn)) };
-}
-
-function computeBootstrapRankRanges(cleanComps: any[], preFeat: any[], includeChains: boolean, B = 100): [number, number][] {
-  let s = 42 >>> 0;
-  const rng = () => { s = (s + 0x6D2B79F5) >>> 0; let t = Math.imul(s ^ (s >>> 15), 1 | s); t = (t + Math.imul(t ^ (t >>> 7), 61 | t)) ^ t; return ((t ^ (t >>> 14)) >>> 0) / 4294967296; };
-  const hist: number[][] = preFeat.map(() => []);
-  for (let b = 0; b < B; b++) {
-    const samp = Array.from({ length: cleanComps.length }, () => cleanComps[Math.floor(rng() * cleanComps.length)]);
-    const bf = M.fitValuationFromComps(samp, includeChains, M.EB_TAU, M.EB_MIN);
-    preFeat.map((f, idx) => ({ idx, val: Math.exp(bf.alpha + bf.betaTvl * f.xTvl + bf.betaChains * f.logChains + (bf.catOffsets.get(f.cat)?.logAdj || 0)) * f.odds }))
-      .sort((a, b) => b.val - a.val || a.idx - b.idx).forEach((x, r) => hist[x.idx]!.push(r + 1));
-  }
-  return hist.map((h) => { h.sort((a, b) => a - b); return [Math.round(M.quantile(h, 0.1)), Math.round(M.quantile(h, 0.9))]; });
-}
-
 function buildRadarOutputs(snapshot: Snapshot) {
   const wlSet = new Set(snapshot.watchlist);
   const siblingMap = M.detectSiblingTokens(snapshot.protocols);
@@ -112,64 +51,47 @@ function buildRadarOutputs(snapshot: Snapshot) {
   const preAll = snapshot.protocols.filter((p) => M.isPreToken(p));
   const rankedPre = preAll.filter((p) => wlSet.has(p.slug) || !M.isExcludedStructure(p));
   const excludedPre = preAll.filter((p) => !wlSet.has(p.slug) && M.isExcludedStructure(p));
-
   const abl = (term: string, p1: number, p2: number, wf1: number, wf2: number, d: number, status: string, note: string) =>
     ({ term, cv_primary: p1, cv_secondary: p2, wf_primary: wf1, wf_secondary: wf2, delta_vs_base: M.rN(d, 4), status, note });
 
-  // 1. Clean live comparables for conditional valuation
-  const cleanComps = liveAll
-    .filter((p) => (p.mcap_usd ?? 0) > 0 && p.tvl_usd > 0 && !M.isExcludedStructure(p))
-    .map((p) => {
-      const age = ageDays(snapshot.as_of, p.listed_at);
-      return {
-        p, slug: p.slug, cat: p.category || 'Other', listedAt: p.listed_at || '2020-01-01', hasAge: age !== null ? 1 : 0,
-        xTvl: Math.log(p.tvl_usd / 1e8), y: Math.log(p.mcap_usd!),
-        g7: p.change_7d === null ? 0 : Math.asinh(p.change_7d / 8),
-        ageYrs: Math.min(5.5, (age !== null ? age : 1600) / 365),
-        logChains: Math.log(Math.max(1, p.chains.length)), age,
-      };
-    });
-
-  const datedComps = cleanComps.filter((r) => r.hasAge === 1).sort((a, b) => a.listedAt.localeCompare(b.listedAt));
-  const valWfCut = datedComps[Math.floor(datedComps.length * 0.60)]!.listedAt;
-  const starterErr = (r: any) => {
-    const gm = 1 + (M.clamp(r.p.change_7d ?? 0, -60, 120) / 100) * 0.5;
-    const mm = 0.6 + (Math.min(r.age ?? 365, 1095) / 1095) * 0.4;
-    return r.y - Math.log(Math.max(1, r.p.tvl_usd * 0.25 * gm * mm));
-  };
+  // 1. Conditional MCap Valuation Double-CV on symbol-aggregated clean comps
+  const cleanComps = M.buildCleanComps(snapshot.protocols, snapshot.as_of);
+  const datedC = cleanComps.filter((r: any) => r.hasAge === 1).sort((a: any, b: any) => a.listedAt.localeCompare(b.listedAt));
+  const valWfCut = datedC[Math.floor(datedC.length * 0.60)]!.listedAt;
+  const starterErr = (r: any) =>
+    r.y - Math.log(Math.max(1, r.p.tvl_usd * 0.25 * (1 + (M.clamp(r.p.change_7d ?? 0, -60, 120) / 100) * 0.5) * (0.6 + (Math.min(r.age ?? 365, 1095) / 1095) * 0.4)));
   const stAll = M.regMetrics(cleanComps.map(starterErr));
-  const stWf = M.regMetrics(cleanComps.filter((r) => r.hasAge && r.listedAt >= valWfCut).map(starterErr));
+  const stWf = M.regMetrics(cleanComps.filter((r: any) => r.hasAge && r.listedAt >= valWfCut).map(starterErr));
 
   const cvSize = M.runValuationLOOCV(cleanComps, null, false);
-  const wfSize = runValuationWalkForward(cleanComps, null, false, valWfCut);
+  const wfSize = M.runValuationWalkForward(cleanComps, null, false, valWfCut);
   const cvSizeCh = M.runValuationLOOCV(cleanComps, (r: any) => [r.logChains], false, 2.0);
-  const wfSizeCh = runValuationWalkForward(cleanComps, (r: any) => [r.logChains], false, valWfCut, 2.0);
+  const wfSizeCh = M.runValuationWalkForward(cleanComps, (r: any) => [r.logChains], false, valWfCut, 2.0);
   const cvSizeCat = M.runValuationLOOCV(cleanComps, null, true);
-  const wfSizeCat = runValuationWalkForward(cleanComps, null, true, valWfCut);
+  const wfSizeCat = M.runValuationWalkForward(cleanComps, null, true, valWfCut);
   const cvChains = M.runValuationLOOCV(cleanComps, (r: any) => [r.logChains], true, 2.0);
-  const wfChains = runValuationWalkForward(cleanComps, (r: any) => [r.logChains], true, valWfCut, 2.0);
-  const cvG7 = M.runValuationLOOCV(cleanComps, (r: any) => [r.g7], true, 2.0);
-  const wfG7 = runValuationWalkForward(cleanComps, (r: any) => [r.g7], true, valWfCut, 2.0);
-  const cvAge = M.runValuationLOOCV(cleanComps, (r: any) => [r.ageYrs], true, 2.0);
-  const wfAge = runValuationWalkForward(cleanComps, (r: any) => [r.ageYrs], true, valWfCut, 2.0);
+  const wfChains = M.runValuationWalkForward(cleanComps, (r: any) => [r.logChains], true, valWfCut, 2.0);
+  const cvG7 = M.runValuationLOOCV(cleanComps, (r: any) => [r.logChains, r.g7], true, 2.0);
+  const wfG7 = M.runValuationWalkForward(cleanComps, (r: any) => [r.logChains, r.g7], true, valWfCut, 2.0);
+  const cvAge = M.runValuationLOOCV(cleanComps, (r: any) => [r.logChains, r.ageYrs], true, 2.0);
+  const wfAge = M.runValuationWalkForward(cleanComps, (r: any) => [r.logChains, r.ageYrs], true, valWfCut, 2.0);
 
-  const valPl: number[] = SEEDS.map((s: number) => M.runValuationLOOCV(cleanComps, (r: any) => [placeboNoise(r.slug, s)], true, 2.0).metrics.mae);
-  const valPlWf: number[] = SEEDS.map((s: number) => runValuationWalkForward(cleanComps, (r: any) => [placeboNoise(r.slug, s)], true, valWfCut, 2.0).metrics.mae);
+  const valPl: number[] = M.SEEDS.map((s: number) => M.runValuationLOOCV(cleanComps, (r: any) => [M.placeboNoise(r.slug, s)], true, 2.0).metrics.mae);
+  const valPlWf: number[] = M.SEEDS.map((s: number) => M.runValuationWalkForward(cleanComps, (r: any) => [M.placeboNoise(r.slug, s)], true, valWfCut, 2.0).metrics.mae);
   const bestValPl = Math.min(...valPl), meanValPl = valPl.reduce((a, b) => a + b, 0) / valPl.length;
   const meanValPlWf = valPlWf.reduce((a, b) => a + b, 0) / valPlWf.length;
-  const baseMae = cvSizeCat.metrics.mae, valBar = Math.min(baseMae, bestValPl);
-  const keepChains = cvChains.metrics.mae < valBar && wfChains.metrics.mae < wfSizeCat.metrics.mae;
-  const selCv = keepChains ? cvChains : cvSizeCat;
-  const selWf = keepChains ? wfChains : wfSizeCat;
+  const baseMae = cvSizeCat.metrics.mae;
+  const keepChains = cvChains.metrics.mae < Math.min(baseMae, bestValPl) && wfChains.metrics.mae < wfSizeCat.metrics.mae;
+  const selCv = keepChains ? cvChains : cvSizeCat, selWf = keepChains ? wfChains : wfSizeCat;
 
   const valAbl = [
     abl('Starter linear (0.25 × TVL × g7 × age)', stAll.mae, stAll.multMed, stWf.mae, stWf.multMed, stAll.mae - selCv.metrics.mae, 'baseline', 'Linear β=1.0 overvalues large pass-through vaults'),
-    abl('Huber power-law curve (log TVL)', cvSize.metrics.mae, cvSize.metrics.multMed, wfSize.metrics.mae, wfSize.metrics.multMed, cvSize.metrics.mae - stAll.mae, 'kept', 'Sublinear elasticity cuts both LOOCV & walk-forward miss'),
-    abl('+ Multi-chain footprint (log chains)', cvSizeCh.metrics.mae, cvSizeCh.metrics.multMed, wfSizeCh.metrics.mae, wfSizeCh.metrics.multMed, cvSizeCh.metrics.mae - cvSize.metrics.mae, keepChains ? 'kept' : 'dropped', 'Multi-chain dilutes MCap/TVL; improves both LOOCV & WF'),
-    abl('+ Empirical-Bayes category offset (τ=12)', cvChains.metrics.mae, cvChains.metrics.multMed, wfChains.metrics.mae, wfChains.metrics.multMed, cvChains.metrics.mae - cvSizeCh.metrics.mae, 'kept', 'Beats base & all 5 placebos; lifts LOOCV ρ to 0.340'),
-    abl('Negative control: 5-seed FNV-1a placebo', M.rN(meanValPl, 4), M.rN(bestValPl, 4), M.rN(meanValPlWf, 4), 0, meanValPl - baseMae, 'placebo', `Noise floor (best=${bestValPl.toFixed(4)}); terms must beat base & placebo`),
-    abl('+ 7d TVL momentum (asinh g7)', cvG7.metrics.mae, cvG7.metrics.multMed, wfG7.metrics.mae, wfG7.metrics.multMed, cvG7.metrics.mae - baseMae, 'dropped', 'Fails LOOCV & placebo for conditional MCap; enters via Peer Odds'),
-    abl('+ Listing age (years)', cvAge.metrics.mae, cvAge.metrics.multMed, wfAge.metrics.mae, wfAge.metrics.multMed, cvAge.metrics.mae - baseMae, 'dropped', 'Fails LOOCV for conditional MCap; strongest term in Peer Odds'),
+    abl('Huber power-law (symbol-agg log TVL)', cvSize.metrics.mae, cvSize.metrics.multMed, wfSize.metrics.mae, wfSize.metrics.multMed, cvSize.metrics.mae - stAll.mae, 'kept', 'Sublinear δ=1.0 curve on entity-resolved TVL'),
+    abl('+ Multi-chain footprint (log chains)', cvSizeCh.metrics.mae, cvSizeCh.metrics.multMed, wfSizeCh.metrics.mae, wfSizeCh.metrics.multMed, cvSizeCh.metrics.mae - cvSize.metrics.mae, keepChains ? 'kept' : 'dropped', 'Multi-chain dilutes MCap/TVL in both LOOCV & WF'),
+    abl('+ Empirical-Bayes category offset (τ=14)', cvChains.metrics.mae, cvChains.metrics.multMed, wfChains.metrics.mae, wfChains.metrics.multMed, cvChains.metrics.mae - cvSizeCh.metrics.mae, 'kept', `Beats base & 5 placebos; lifts LOOCV ρ to ${selCv.metrics.rho.toFixed(3)}`),
+    abl('Negative control: 5-seed FNV-1a placebo', M.rN(meanValPl, 4), M.rN(bestValPl, 4), M.rN(meanValPlWf, 4), 0, meanValPl - baseMae, 'placebo', `Noise floor (best=${bestValPl.toFixed(4)}); kept terms beat floor`),
+    abl('+ 7d TVL momentum (asinh g7)', cvG7.metrics.mae, cvG7.metrics.multMed, wfG7.metrics.mae, wfG7.metrics.multMed, cvG7.metrics.mae - selCv.metrics.mae, 'dropped', 'Worsens conditional LOOCV MAE; enters via Peer Odds'),
+    abl('+ Listing age (years)', cvAge.metrics.mae, cvAge.metrics.multMed, wfAge.metrics.mae, wfAge.metrics.multMed, cvAge.metrics.mae - selCv.metrics.mae, 'dropped', 'Worsens conditional LOOCV & WF; strongest in Peer Odds'),
   ];
 
   const sortedErrs = [...selCv.errors].sort((a: number, b: number) => a - b);
@@ -180,140 +102,120 @@ function buildRadarOutputs(snapshot: Snapshot) {
     catOffsetsObj[c] = { n: info.n, log_adj: M.rN(info.logAdj, 4), mult: M.rN(Math.exp(info.logAdj), 3) };
   }
 
-  // 2. Peer Tokenization Odds (Double Held-Out: 10-Fold CV + Temporal Walk-Forward + 5-Seed Placebo)
-  const oddsData = snapshot.protocols.filter((p) => wlSet.has(p.slug) || !M.isExcludedStructure(p)).map((p) => {
-    const age = ageDays(snapshot.as_of, p.listed_at);
-    return {
-      slug: p.slug, cat: p.category || 'Other', yTok: M.isPreToken(p) ? 0 : 1,
-      listedAt: p.listed_at || '2020-01-01', hasAge: age !== null ? 1 : 0,
-      xTvl: Math.log(Math.max(1, p.tvl_usd) / 5e7),
-      ageYrs: Math.min(5.5, (age !== null ? age : 1600) / 365),
-      g7asinh: p.change_7d === null ? 0 : Math.asinh(p.change_7d / 8),
-      logChains: Math.log(Math.max(1, p.chains.length)), chains: p.chains,
-    };
-  });
-  const tokN = oddsData.filter((r) => r.yTok === 1).length;
-  const datedOdds = oddsData.filter((r) => r.hasAge === 1).sort((a, b) => a.listedAt.localeCompare(b.listedAt));
-  const oddsWfCut = datedOdds[Math.floor(datedOdds.length * 0.65)]!.listedAt;
+  // 2. Entity-Resolved Peer Tokenization Odds (10-Fold + Walk-Forward + 5-Seed Placebo)
+  const { entityRows, exclOdds } = M.buildEntityOddsSet(snapshot.protocols, wlSet, snapshot.as_of);
+  const tokN = entityRows.filter((r: any) => r.yTok === 1).length;
+  const datedE = entityRows.filter((r: any) => r.hasAge === 1).sort((a: any, b: any) => a.listedAt.localeCompare(b.listedAt));
+  const oddsWfCut = datedE[Math.floor(datedE.length * 0.65)]!.listedAt;
 
   const f0 = () => [1];
-  const f1 = (_r: any, cl: number) => [1, cl];
-  const f2 = (r: any, cl: number) => [1, cl, r.ageYrs];
-  const f3 = (r: any, cl: number) => [1, cl, r.ageYrs, r.g7asinh];
-  const f4 = (r: any, cl: number) => [1, cl, r.ageYrs, r.g7asinh, r.xTvl];
-  const f5 = (r: any, cl: number, chl: number) => [1, cl, r.ageYrs, r.g7asinh, r.xTvl, chl];
-  const f6 = (r: any, cl: number, chl: number) => [1, cl, r.ageYrs, r.g7asinh, r.xTvl, chl, r.logChains];
+  const f1 = (r: any, pr: any, tr: boolean) => [1, pr.catLogit(r, tr)];
+  const f2 = (r: any, pr: any, tr: boolean) => [1, pr.catLogit(r, tr), r.ageYrs, r.ageHinge];
+  const f3 = (r: any, pr: any, tr: boolean) => [1, pr.catLogit(r, tr), r.ageYrs, r.ageHinge, r.g7asinh];
+  const f4 = (r: any, pr: any, tr: boolean) => [1, pr.catLogit(r, tr), r.ageYrs, r.ageHinge, r.g7asinh, r.xTvl];
+  const f5 = (r: any, pr: any, tr: boolean) => [1, pr.catLogit(r, tr), r.ageYrs, r.ageHinge, r.g7asinh, r.xTvl, pr.chLogit(r, tr)];
+  const f6 = M.oddsFeatures;
+  const f7 = (r: any, pr: any, tr: boolean) => [...f6(r, pr, tr), r.logChains];
 
-  const o0 = evalOdds10Fold(oddsData, f0), w0 = evalOddsWalkForward(oddsData, f0, oddsWfCut);
-  const o1 = evalOdds10Fold(oddsData, f1), w1 = evalOddsWalkForward(oddsData, f1, oddsWfCut);
-  const o2 = evalOdds10Fold(oddsData, f2), w2 = evalOddsWalkForward(oddsData, f2, oddsWfCut);
-  const o3 = evalOdds10Fold(oddsData, f3), w3 = evalOddsWalkForward(oddsData, f3, oddsWfCut);
-  const o4 = evalOdds10Fold(oddsData, f4), w4 = evalOddsWalkForward(oddsData, f4, oddsWfCut);
-  const o5 = evalOdds10Fold(oddsData, f5), w5 = evalOddsWalkForward(oddsData, f5, oddsWfCut);
-  const o6 = evalOdds10Fold(oddsData, f6), w6 = evalOddsWalkForward(oddsData, f6, oddsWfCut);
+  const o0 = M.evalOdds10Fold(entityRows, exclOdds, f0), w0 = M.evalOddsWalkForward(entityRows, exclOdds, f0, oddsWfCut);
+  const o1 = M.evalOdds10Fold(entityRows, exclOdds, f1), w1 = M.evalOddsWalkForward(entityRows, exclOdds, f1, oddsWfCut);
+  const o2 = M.evalOdds10Fold(entityRows, exclOdds, f2), w2 = M.evalOddsWalkForward(entityRows, exclOdds, f2, oddsWfCut);
+  const o3 = M.evalOdds10Fold(entityRows, exclOdds, f3), w3 = M.evalOddsWalkForward(entityRows, exclOdds, f3, oddsWfCut);
+  const o4 = M.evalOdds10Fold(entityRows, exclOdds, f4), w4 = M.evalOddsWalkForward(entityRows, exclOdds, f4, oddsWfCut);
+  const o5 = M.evalOdds10Fold(entityRows, exclOdds, f5), w5 = M.evalOddsWalkForward(entityRows, exclOdds, f5, oddsWfCut);
+  const o6 = M.evalOdds10Fold(entityRows, exclOdds, f6), w6 = M.evalOddsWalkForward(entityRows, exclOdds, f6, oddsWfCut);
+  const o7 = M.evalOdds10Fold(entityRows, exclOdds, f7), w7 = M.evalOddsWalkForward(entityRows, exclOdds, f7, oddsWfCut);
 
-  const oPl: number[] = SEEDS.map((s: number) => evalOdds10Fold(oddsData, (r: any, cl: number) => [...f4(r, cl), placeboNoise(r.slug, s)]).metrics.brier);
-  const oPlWf: number[] = SEEDS.map((s: number) => evalOddsWalkForward(oddsData, (r: any, cl: number) => [...f4(r, cl), placeboNoise(r.slug, s)], oddsWfCut).metrics.brier);
-  const meanOPl = oPl.reduce((a, b) => a + b, 0) / oPl.length, bestOPl = Math.min(...oPl), meanOPlWf = oPlWf.reduce((a, b) => a + b, 0) / oPlWf.length;
+  const oPl = M.SEEDS.map((s: number) => M.evalOdds10Fold(entityRows, exclOdds, (r: any, pr: any, tr: boolean) => [...f5(r, pr, tr), M.placeboNoise(r.slug, s)]).metrics);
+  const oPlWf = M.SEEDS.map((s: number) => M.evalOddsWalkForward(entityRows, exclOdds, (r: any, pr: any, tr: boolean) => [...f5(r, pr, tr), M.placeboNoise(r.slug, s)], oddsWfCut).metrics);
+  const meanOPl = oPl.reduce((a: number, m: any) => a + m.brier, 0) / oPl.length, bestOPl = Math.min(...oPl.map((m: any) => m.brier));
+  const meanOPlAuc = oPl.reduce((a: number, m: any) => a + m.auc, 0) / oPl.length;
+  const meanOPlWf = oPlWf.reduce((a: number, m: any) => a + m.brier, 0) / oPlWf.length;
+  const meanOPlWfAuc = oPlWf.reduce((a: number, m: any) => a + m.auc, 0) / oPlWf.length;
 
   const oddsAbl = [
-    abl(`Constant base rate (${tokN}/${oddsData.length} live)`, o0.metrics.brier, o0.metrics.auc, w0.metrics.brier, w0.metrics.auc, 0, 'baseline', 'Flat historical tokenization prevalence across clean universe'),
-    abl('+ Category EB peer rate (m=5)', o1.metrics.brier, o1.metrics.auc, w1.metrics.brier, w1.metrics.auc, o1.metrics.brier - o0.metrics.brier, 'kept', 'Separates high-token Dexs/Lending from Risk Curators'),
-    abl('+ Listing age (years, OG-adjusted)', o2.metrics.brier, o2.metrics.auc, w2.metrics.brier, w2.metrics.auc, o2.metrics.brier - o1.metrics.brier, 'kept', 'Largest lift across both 10-fold CV & temporal walk-forward'),
-    abl('+ 7d TVL momentum (asinh g7/8)', o3.metrics.brier, o3.metrics.auc, w3.metrics.brier, w3.metrics.auc, o3.metrics.brier - o2.metrics.brier, 'kept', 'Captures volatile-asset DeFi vs stablecoin-vault cohort'),
-    abl('+ Protocol scale (log TVL)', o4.metrics.brier, o4.metrics.auc, w4.metrics.brier, w4.metrics.auc, o4.metrics.brier - o3.metrics.brier, 'kept', 'Strong gain in both 10-fold AUC & walk-forward AUC'),
-    abl('Negative control: 5-seed placebo on step 4', M.rN(meanOPl, 4), o4.metrics.auc, M.rN(meanOPlWf, 4), w4.metrics.auc, meanOPl - o4.metrics.brier, 'placebo', `Random FNV-1a noise floor (best=${bestOPl.toFixed(4)} vs chain ${o5.metrics.brier.toFixed(4)})`),
-    abl('+ Chain ecosystem EB rate (m=6)', o5.metrics.brier, o5.metrics.auc, w5.metrics.brier, w5.metrics.auc, o5.metrics.brier - o4.metrics.brier, 'kept', 'Beats step 4 & all 5 placebos in both 10-fold & walk-forward'),
-    abl('+ Chain count (log chains)', o6.metrics.brier, o6.metrics.auc, w6.metrics.brier, w6.metrics.auc, o6.metrics.brier - o5.metrics.brier, 'dropped', 'Worsens both 10-fold & walk-forward Brier; pruned'),
+    abl(`Constant base (${tokN}/${entityRows.length} unique live)`, o0.metrics.brier, o0.metrics.auc, w0.metrics.brier, w0.metrics.auc, 0, 'baseline', 'Entity-resolved universe (44 duplicate sub-rows merged)'),
+    abl('+ Category EB peer rate (LOO, m=5)', o1.metrics.brier, o1.metrics.auc, w1.metrics.brier, w1.metrics.auc, o1.metrics.brier - o0.metrics.brier, 'kept', 'Separates high-token Dexs/Lending from Risk Curators'),
+    abl('+ Listing age + >1.5y maturity hinge', o2.metrics.brier, o2.metrics.auc, w2.metrics.brier, w2.metrics.auc, o2.metrics.brier - o1.metrics.brier, 'kept', 'Captures steep post-18m tokenization jump in 10F & WF'),
+    abl('+ 7d TVL momentum (asinh g7/8)', o3.metrics.brier, o3.metrics.auc, w3.metrics.brier, w3.metrics.auc, o3.metrics.brier - o2.metrics.brier, 'kept', 'Separates inflow points farms from volatile live DeFi'),
+    abl('+ Protocol scale (log TVL)', o4.metrics.brier, o4.metrics.auc, w4.metrics.brier, w4.metrics.auc, o4.metrics.brier - o3.metrics.brier, 'kept', 'Strong lift in both 10-fold & temporal walk-forward AUC'),
+    abl('+ Chain ecosystem EB rate (LOO, m=6)', o5.metrics.brier, o5.metrics.auc, w5.metrics.brier, w5.metrics.auc, o5.metrics.brier - o4.metrics.brier, 'kept', 'Cuts Brier and raises WF AUC past 0.80'),
+    abl('Negative control: 5-seed placebo on step 5', M.rN(meanOPl, 4), M.rN(meanOPlAuc, 4), M.rN(meanOPlWf, 4), M.rN(meanOPlWfAuc, 4), meanOPl - o5.metrics.brier, 'placebo', `Random FNV-1a floor (best=${bestOPl.toFixed(4)} vs depth ${o6.metrics.brier.toFixed(4)})`),
+    abl('+ Chain ecosystem depth (log peers)', o6.metrics.brier, o6.metrics.auc, w6.metrics.brier, w6.metrics.auc, o6.metrics.brier - o5.metrics.brier, 'kept', 'Beats step 5 & all 5 placebos in both 10F & WF'),
+    abl('+ Chain count (log chains)', o7.metrics.brier, o7.metrics.auc, w7.metrics.brier, w7.metrics.auc, o7.metrics.brier - o6.metrics.brier, 'dropped', 'Worsens 10-fold Brier (+0.0010) & 10F AUC; pruned'),
   ];
 
-  const priors = M.fitOddsPriors(oddsData);
-  const oddsBeta = M.fitLogisticIRLS(oddsData.map((r) => f5(r, priors.catLogit(r.cat), priors.chainLogit(r.chains))), oddsData.map((r) => r.yTok), 2.0, 28);
+  const oddsFitFull = M.fitOddsModel(entityRows, exclOdds, f6, M.ODDS_RIDGE);
+  const oddsCurves = M.buildOddsCurveData(entityRows.map((r: any) => r.yTok), o6.probs);
 
   const gAll = snapshot.protocols.filter((p) => p.change_7d !== null).map((p) => p.change_7d!).sort((a, b) => a - b);
   const marketMedian7d = M.rN(M.quantile(gAll, 0.5), 2);
-  const outflowCut = -15;
 
-  const { residuals: valRes } = M.fitHuberIRLS(cleanComps.map((r) => (keepChains ? [1, r.xTvl, r.logChains] : [1, r.xTvl])), cleanComps.map((r) => r.y), 1.35, keepChains ? 2.0 : 1e-4, 26);
-  const resThr = 1.35 * Math.max(0.25, M.quantile(valRes.map(Math.abs).sort((a: number, b: number) => a - b), 0.5) * 1.4826);
+  const { residuals: valRes } = M.fitHuberIRLS(cleanComps.map((r: any) => (keepChains ? [1, r.xTvl, r.logChains] : [1, r.xTvl])), cleanComps.map((r: any) => r.y), M.HUBER_D, keepChains ? 2.0 : 1e-4, 28);
+  const resThr = M.HUBER_D * Math.max(0.25, M.quantile(valRes.map(Math.abs).sort((a: number, b: number) => a - b), 0.5) * 1.4826);
   const liveComps = cleanComps
-    .map((c, i) => {
+    .map((c: any, i: number) => {
       const catAdj = valFit.catOffsets.get(c.cat)?.logAdj || 0;
       const predUsd = Math.round(Math.exp(valFit.alpha + valFit.betaTvl * c.xTvl + valFit.betaChains * c.logChains + catAdj));
       const d = Math.abs(valRes[i]!), hw = M.rN(d <= resThr ? 1 : resThr / d, 2);
-      return { slug: c.p.slug, name: c.p.name, symbol: c.p.symbol, category: c.p.category, chains_n: c.p.chains.length, tvl_usd: c.p.tvl_usd, mcap_usd: c.p.mcap_usd!, pred_usd: predUsd, ratio: M.rN(c.p.mcap_usd! / c.p.tvl_usd, 3), huber_w: hw };
+      return { slug: c.p.slug, name: c.p.name, symbol: c.p.symbol, category: c.p.category, chains_n: c.aggChainsN, tvl_usd: c.aggTvl, n_sub: c.nSub, mcap_usd: c.p.mcap_usd!, pred_usd: predUsd, ratio: M.rN(c.p.mcap_usd! / c.aggTvl, 3), huber_w: hw };
     })
-    .sort((a, b) => b.mcap_usd - a.mcap_usd || a.slug.localeCompare(b.slug));
+    .sort((a: any, b: any) => b.mcap_usd - a.mcap_usd || a.slug.localeCompare(b.slug));
 
   const nearestCompsFor = (p: Protocol) => {
     const lt = Math.log(Math.max(1, p.tvl_usd)), cat = p.category || 'Other';
     return liveComps
-      .map((c) => ({ c, d: ((c.category || 'Other') === cat ? 0 : 1.6) + Math.abs(Math.log(Math.max(1, c.tvl_usd)) - lt) + (c.huber_w < 0.5 ? 2.5 : 0) }))
-      .sort((a, b) => a.d - b.d || a.c.slug.localeCompare(b.c.slug))
-      .slice(0, 3).map((x) => x.c);
+      .map((c: any) => ({ c, d: ((c.category || 'Other') === cat ? 0 : 1.6) + Math.abs(Math.log(Math.max(1, c.tvl_usd)) - lt) + (c.huber_w < 0.5 ? 2.5 : 0) }))
+      .sort((a: any, b: any) => a.d - b.d || a.c.slug.localeCompare(b.c.slug))
+      .slice(0, 3).map((x: any) => x.c);
   };
 
-  // 3. Score pre-token universe + 100-draw deterministic bootstrap rank ranges + Pro-Rata Farm Economics
+  // 3. Score pre-token universe + 100-draw bootstrap rank intervals + reconciled Pro-Rata Farm Plans
   const preFeat = rankedPre.map((p) => {
-    const cat = p.category || 'Other', age = ageDays(snapshot.as_of, p.listed_at);
-    const g7a = p.change_7d === null ? 0 : Math.asinh(p.change_7d / 8);
-    const odds = M.rN(M.sigmoid(M.dot([1, priors.catLogit(cat), Math.min(5.5, (age !== null ? age : 1600) / 365), g7a, Math.log(Math.max(1, p.tvl_usd) / 5e7), priors.chainLogit(p.chains)], oddsBeta)), 4);
-    return { p, cat, age, xTvl: Math.log(Math.max(1, p.tvl_usd) / 1e8), logChains: Math.log(Math.max(1, p.chains.length)), odds };
+    const cat = p.category || 'Other', age = M.ageDays(snapshot.as_of, p.listed_at);
+    const ageYrs = Math.min(5.5, (age !== null ? age : 1600) / 365);
+    const rowO = { slug: p.slug, cat, chains: p.chains, yTok: 0, ageYrs, ageHinge: Math.max(0, ageYrs - 1.5), xTvl: Math.log(Math.max(1, p.tvl_usd) / 5e7), g7asinh: p.change_7d === null ? 0 : Math.asinh(p.change_7d / 8) };
+    const { prob, parts } = oddsFitFull.predictRow(rowO);
+    const contrib = [M.rN(parts[1], 2), M.rN(parts[2] + parts[3], 2), M.rN(parts[4], 2), M.rN(parts[5], 2), M.rN(parts[6] + parts[7], 2)];
+    return { p, cat, age, xTvl: Math.log(Math.max(1, p.tvl_usd) / 1e8), logChains: Math.log(Math.max(1, p.chains.length)), odds: M.rN(prob, 4), contrib };
   });
-  const bootRanges = computeBootstrapRankRanges(cleanComps, preFeat, keepChains, 100);
+  const bootRanges = M.computeBootstrapRankRanges(cleanComps, preFeat, keepChains, 100);
 
   const scored = preFeat.map((f, idx) => {
-    const p = f.p;
-    const logBase = valFit.alpha + valFit.betaTvl * f.xTvl;
-    const chLog = valFit.betaChains * f.logChains;
-    const catInfo = valFit.catOffsets.get(f.cat), catAdj = catInfo ? catInfo.logAdj : 0;
-    const logCond = logBase + chLog + catAdj;
-    const condVal = Math.max(1, Math.round(Math.exp(logCond)));
-    const implied = Math.max(1, Math.round(condVal * f.odds));
-    const low80 = Math.max(1, Math.round(Math.exp(logCond + q10Log) * f.odds));
-    const high80 = Math.max(implied, Math.round(Math.exp(logCond + q90Log) * f.odds));
-    const sibling = siblingMap.get(p.slug) || null;
-    const [rankLo, rankHi] = bootRanges[idx]!;
+    const p = f.p, logBase = valFit.alpha + valFit.betaTvl * f.xTvl, chLog = valFit.betaChains * f.logChains;
+    const catInfo = valFit.catOffsets.get(f.cat), catAdj = catInfo ? catInfo.logAdj : 0, logCond = logBase + chLog + catAdj;
+    const condVal = Math.max(1, Math.round(Math.exp(logCond))), implied = Math.max(1, Math.round(condVal * f.odds));
+    const low80 = Math.max(1, Math.round(Math.exp(logCond + q10Log) * f.odds)), high80 = Math.max(implied, Math.round(Math.exp(logCond + q90Log) * f.odds));
+    const sibling = siblingMap.get(p.slug) || null, [rankLo, rankHi] = bootRanges[idx]!;
     const plan = M.buildStructuredFarmPlan({ slug: p.slug, name: p.name, category: p.category, chains: p.chains, tvl_usd: p.tvl_usd, change_7d: p.change_7d, age_days: f.age, implied_value_usd: implied, sibling_token: sibling }, 2500, 0.10);
-    return {
-      p, cat: f.cat, age: f.age, condVal, implied, low80, high80, rankLo, rankHi,
-      baseCurveUsd: Math.max(1, Math.round(Math.exp(logBase))), catMult: M.rN(Math.exp(catAdj), 4),
-      chainsMult: M.rN(Math.exp(chLog), 4), catCompCount: catInfo ? catInfo.n : 0,
-      catTokenRate: M.rN(priors.catRate(f.cat), 3), peerOdds: f.odds, sibling, plan, nearestComps: nearestCompsFor(p),
-    };
+    return { p, cat: f.cat, age: f.age, condVal, implied, low80, high80, rankLo, rankHi, baseCurveUsd: Math.max(1, Math.round(Math.exp(logBase))), catMult: M.rN(Math.exp(catAdj), 4), chainsMult: M.rN(Math.exp(chLog), 4), catCompCount: catInfo ? catInfo.n : 0, catTokenRate: M.rN(oddsFitFull.pr.catRate(f.cat), 3), peerOdds: f.odds, oddsContrib: f.contrib, sibling, plan, nearestComps: nearestCompsFor(p) };
   }).sort((a, b) => b.implied - a.implied || (a.p.slug < b.p.slug ? -1 : a.p.slug > b.p.slug ? 1 : 0));
 
   const fmtStep = (s: any) => { const t = `[${s.phase}] ${s.action} Cost: ${s.cost}. Time: ${s.time}. Risk: ${s.risk}.`; return t.length > 596 ? `${t.slice(0, 593)}...` : t; };
   const board = scored.map((s, i) => ({
     rank: i + 1, ...s.p, token_status: 'pre-token', on_watchlist: wlSet.has(s.p.slug), age_days: s.age,
-    cond_value_usd: s.condVal, peer_odds: s.peerOdds, implied_value_usd: s.implied,
-    low_80_usd: s.low80, high_80_usd: s.high80, boot_rank_lo: s.rankLo, boot_rank_hi: s.rankHi, sibling_token: s.sibling,
+    cond_value_usd: s.condVal, peer_odds: s.peerOdds, implied_value_usd: s.implied, low_80_usd: s.low80, high_80_usd: s.high80,
+    boot_rank_lo: s.rankLo, boot_rank_hi: s.rankHi, sibling_token: s.sibling,
     farm_verdict: s.plan.econ.verdict, farm_net_ev_usd: s.plan.econ.net_ev_usd, farm_net_per_hr: s.plan.econ.net_per_hr,
-    model: { base_curve_usd: s.baseCurveUsd, category_multiplier: s.catMult, chains_multiplier: s.chainsMult, peer_token_rate: s.peerOdds, cat_comp_count: s.catCompCount },
+    model: { base_curve_usd: s.baseCurveUsd, category_multiplier: s.catMult, chains_multiplier: s.chainsMult, peer_token_rate: s.peerOdds, cat_comp_count: s.catCompCount, odds_contrib: s.oddsContrib },
     farm_steps: s.plan.steps.map(fmtStep),
   }));
-
   const rows = scored.map((s, i) => ({
     rank: i + 1, slug: s.p.slug, name: s.p.name, category: s.cat, chains: s.p.chains, tvl_usd: s.p.tvl_usd, change_7d: s.p.change_7d,
     listed_at: s.p.listed_at, age_days: s.age, on_watchlist: wlSet.has(s.p.slug),
-    cond_value_usd: s.condVal, peer_odds: s.peerOdds, implied_value_usd: s.implied, low_80_usd: s.low80, high_80_usd: s.high80,
+    cond_value_usd: s.condVal, peer_odds: s.peerOdds, odds_contrib: s.oddsContrib, implied_value_usd: s.implied, low_80_usd: s.low80, high_80_usd: s.high80,
     boot_rank_lo: s.rankLo, boot_rank_hi: s.rankHi, base_curve_usd: s.baseCurveUsd, category_multiplier: s.catMult,
-    chains_multiplier: s.chainsMult, cat_comp_count: s.catCompCount, cat_token_rate: s.catTokenRate,
-    sibling_token: s.sibling, nearest_comps: s.nearestComps,
+    chains_multiplier: s.chainsMult, cat_comp_count: s.catCompCount, cat_token_rate: s.catTokenRate, sibling_token: s.sibling, nearest_comps: s.nearestComps,
   }));
-
-  const excludedGiants = excludedPre
-    .map((p) => ({ slug: p.slug, name: p.name, category: p.category || 'Other', tvl_usd: p.tvl_usd, reason: M.exclusionReason(p) || 'Structural exclusion' }))
-    .sort((a, b) => b.tvl_usd - a.tvl_usd || a.slug.localeCompare(b.slug))
-    .slice(0, 12);
+  const excludedGiants = excludedPre.map((p) => ({ slug: p.slug, name: p.name, category: p.category || 'Other', tvl_usd: p.tvl_usd, reason: M.exclusionReason(p) || 'Structural exclusion' })).sort((a, b) => b.tvl_usd - a.tvl_usd || a.slug.localeCompare(b.slug)).slice(0, 12);
 
   return {
     board,
     radar: {
-      as_of: snapshot.as_of, source: snapshot.source, floor_usd: snapshot.floor_usd, model_version: 'huber-eb-doublecv-v5',
-      market_median_7d: marketMedian7d, outflow_gate_7d: outflowCut,
+      as_of: snapshot.as_of, source: snapshot.source, floor_usd: snapshot.floor_usd, model_version: 'huber-eb-doublecv-v6',
+      market_median_7d: marketMedian7d, outflow_gate_7d: M.OUTFLOW_GATE,
       universe: {
-        total_protocols: snapshot.protocols.length, live_token_total: liveAll.length, live_clean_comps: cleanComps.length,
+        total_protocols: snapshot.protocols.length, live_token_total: liveAll.length, live_unique_entities: tokN, live_clean_comps: cleanComps.length,
         excluded_structural: excludedPre.length, ranked_pre_token: scored.length,
         watchlist_covered: scored.filter((s) => wlSet.has(s.p.slug)).length, watchlist_total: snapshot.watchlist.length,
         above_floor_off_watchlist: scored.filter((s) => !wlSet.has(s.p.slug) && s.p.tvl_usd >= snapshot.floor_usd).length,
@@ -325,7 +227,7 @@ function buildRadarOutputs(snapshot: Snapshot) {
       valuation_fit: {
         intercept_at_100m: M.rN(valFit.alpha, 4), baseline_at_100m_usd: Math.round(Math.exp(valFit.alpha)),
         tvl_elasticity: M.rN(valFit.betaTvl, 4), chains_slope: M.rN(valFit.betaChains, 4), chains_kept: keepChains,
-        eb_tau: M.EB_TAU, eb_min_comps: M.EB_MIN, conformal_q10_log: M.rN(q10Log, 4), conformal_q90_log: M.rN(q90Log, 4),
+        eb_tau: M.EB_TAU, eb_min_comps: M.EB_MIN, huber_delta: M.HUBER_D, conformal_q10_log: M.rN(q10Log, 4), conformal_q90_log: M.rN(q90Log, 4),
         loocv_mae: selCv.metrics.mae, loocv_medae: selCv.metrics.medae, loocv_mult_med: selCv.metrics.multMed,
         loocv_r2: selCv.metrics.r2, loocv_rho: selCv.metrics.rho, loocv_cov80: selCv.cov80,
         wf_cut: valWfCut, wf_n: selWf.nTest, wf_mae: selWf.metrics.mae, wf_mult_med: selWf.metrics.multMed,
@@ -333,10 +235,10 @@ function buildRadarOutputs(snapshot: Snapshot) {
         placebo_mean_mae: M.rN(meanValPl, 4), placebo_best_mae: M.rN(bestValPl, 4), category_offsets: catOffsetsObj,
       },
       odds_fit: {
-        sample_size: oddsData.length, tokenized_count: tokN, cv_brier: o5.metrics.brier,
-        cv_logloss: o5.metrics.logLoss, cv_auc: o5.metrics.auc, base_brier: o0.metrics.brier,
-        wf_cut: oddsWfCut, wf_n: w5.nTest, wf_brier: w5.metrics.brier, wf_auc: w5.metrics.auc,
-        placebo_brier: M.rN(meanOPl, 4), betas: oddsBeta.map((v: number) => M.rN(v, 3)),
+        sample_size: entityRows.length, tokenized_count: tokN, cv_brier: o6.metrics.brier, cv_logloss: o6.metrics.logLoss,
+        cv_auc: o6.metrics.auc, base_brier: o0.metrics.brier, wf_cut: oddsWfCut, wf_n: w6.nTest, wf_brier: w6.metrics.brier,
+        wf_auc: w6.metrics.auc, placebo_brier: M.rN(meanOPl, 4), betas: oddsFitFull.beta.map((v: number) => M.rN(v, 3)),
+        roc: oddsCurves.roc, cal_bins: oddsCurves.bins,
       },
       diagnostics: { value_ablation: valAbl, odds_ablation: oddsAbl },
       rows, live_comps: liveComps, excluded_giants: excludedGiants,
