@@ -1,5 +1,5 @@
-// Token Launch Radar v7 — Node 22 standard-library-only entrypoint for token-radar-01.
-// Calls dashboard/model.js for ALL econometric solvers, valuation LOOCV, comps & farm plans.
+// Token Launch Radar v8 — Node 22 standard-library-only entrypoint for token-radar-01.
+// Calls dashboard/model.js for ALL econometric solvers (Huber + Logistic IRLS), LOOCV & farm plans.
 
 import { copyFileSync, existsSync, mkdirSync, readdirSync, readFileSync, statSync, writeFileSync } from 'node:fs';
 import { createRequire } from 'node:module';
@@ -303,28 +303,6 @@ function classificationMetrics(labels: number[], probs: number[]) {
   return { brier: M.roundTo(brier / n, 4), logLoss: M.roundTo(logLoss / n, 4), auc: M.roundTo(pairs ? concordant / pairs : 0.5, 4) };
 }
 
-function fitLogisticIRLS(X: number[][], y: number[], ridge = M.ODDS_RIDGE, iters = 30): number[] {
-  const k = X[0]!.length;
-  const beta = new Array<number>(k).fill(0);
-  for (let t = 0; t < iters; t++) {
-    const hess = Array.from({ length: k }, () => new Array<number>(k).fill(0));
-    const grad = new Array<number>(k).fill(0);
-    for (let i = 0; i < y.length; i++) {
-      const prob = M.sigmoid(M.dot(X[i]!, beta));
-      const wt = Math.max(1e-6, prob * (1 - prob));
-      const diff = y[i]! - prob;
-      for (let j = 0; j < k; j++) {
-        grad[j] += diff * X[i]![j]!;
-        for (let m = j; m < k; m++) hess[j]![m] += wt * X[i]![j]! * X[i]![m]!;
-      }
-    }
-    const step = M.solveSymmetricRidge(hess, grad, ridge, beta);
-    for (let j = 0; j < k; j++) beta[j] += step[j]!;
-    if (Math.max(...step.map(Math.abs)) < 1e-7) break;
-  }
-  return beta;
-}
-
 function fitOddsPriorsLOO(trainClean: any[], trainExcl: any[], catM = 5, chainM = 6) {
   const allTrain = [...trainClean, ...trainExcl];
   const nClean = trainClean.length, sumYClean = M.sum(trainClean.map((r) => r.yTok));
@@ -357,7 +335,7 @@ function fitOddsPriorsLOO(trainClean: any[], trainExcl: any[], catM = 5, chainM 
 function fitOddsModel(trainClean: any[], trainExcl: any[], featFn: any, ridge = M.ODDS_RIDGE) {
   const priors = fitOddsPriorsLOO(trainClean, trainExcl);
   const { normX, normalize } = M.standardizeCols(trainClean.map((r) => featFn(r, priors, true)));
-  const beta = fitLogisticIRLS(normX, trainClean.map((r) => r.yTok), ridge, 30);
+  const beta = M.fitLogisticIRLS(normX, trainClean.map((r) => r.yTok), ridge, 30);
   return {
     priors, beta,
     predictRow: (r: any) => {
@@ -480,15 +458,16 @@ function buildRadarOutputs(snapshot: Snapshot) {
   const cvG7Chk = M.runValuationLOOCV(cleanComps, fPlusG7, chainEB);
   const wfG7Chk = runValuationWalkForward(cleanComps, fPlusG7, valWfCut, chainEB);
 
-  const valPlLoo: number[] = PLACEBO_SEEDS.map((s) =>
-    M.runValuationLOOCV(cleanComps, (r: any) => [r.xTvl, r.logChains, r.ageYrs, placeboNoise(r.slug, s)], chainEB).metrics.mae
+  const valPlLooRes = PLACEBO_SEEDS.map((s) =>
+    M.runValuationLOOCV(cleanComps, (r: any) => [r.xTvl, r.logChains, r.ageYrs, placeboNoise(r.slug, s)], chainEB).metrics
   );
-  const valPlWf: number[] = PLACEBO_SEEDS.map((s) =>
-    runValuationWalkForward(cleanComps, (r: any) => [r.xTvl, r.logChains, r.ageYrs, placeboNoise(r.slug, s)], valWfCut, chainEB).metrics.mae
+  const valPlWfRes = PLACEBO_SEEDS.map((s) =>
+    runValuationWalkForward(cleanComps, (r: any) => [r.xTvl, r.logChains, r.ageYrs, placeboNoise(r.slug, s)], valWfCut, chainEB).metrics
   );
-  const meanValPl = M.sum(valPlLoo) / valPlLoo.length;
-  const meanValPlWf = M.sum(valPlWf) / valPlWf.length;
-  const bestValPl = Math.min(...valPlLoo);
+  const meanValPl = M.sum(valPlLooRes.map((m) => m.mae)) / valPlLooRes.length;
+  const meanValPlMult = M.sum(valPlLooRes.map((m) => m.multMed)) / valPlLooRes.length;
+  const meanValPlWf = M.sum(valPlWfRes.map((m) => m.mae)) / valPlWfRes.length;
+  const meanValPlWfMult = M.sum(valPlWfRes.map((m) => m.multMed)) / valPlWfRes.length;
 
   const valAbl = [
     ablRow('Starter linear (0.25 × TVL × g7 × age)', stAll.mae, stAll.multMed, stWf.mae, stWf.multMed, stAll.mae - cvFinalM.mae, 'baseline', 'Linear β=1.0 overvalues large pass-through vaults'),
@@ -496,9 +475,9 @@ function buildRadarOutputs(snapshot: Snapshot) {
     ablRow('+ Multi-chain footprint (log chains)', cvCh.metrics.mae, cvCh.metrics.multMed, wfCh.metrics.mae, wfCh.metrics.multMed, cvCh.metrics.mae - cvTvl.metrics.mae, 'kept', 'Multi-chain dilutes MCap/TVL in LOOCV & WF'),
     ablRow('+ Vintage maturity (age yrs, OG=5.75y)', cvAge.metrics.mae, cvAge.metrics.multMed, wfAge.metrics.mae, wfAge.metrics.multMed, cvAge.metrics.mae - cvCh.metrics.mae, 'kept', 'Captures cycle decay; cuts WF miss 2.98× → 2.34×'),
     ablRow('+ Chain Ecosystem EB (τ=8, min=3)', cvFinalM.mae, cvFinalM.multMed, wfFinal.metrics.mae, wfFinal.metrics.multMed, cvFinalM.mae - cvAge.metrics.mae, 'kept', `Cuts LOOCV 2.98×→${cvFinalM.multMed}× & WF →${wfFinal.metrics.multMed}×; ρ=${cvFinalM.rho.toFixed(3)}`),
-    ablRow('Negative control: 5-seed FNV-1a placebo', M.roundTo(meanValPl, 4), M.roundTo(bestValPl, 4), M.roundTo(meanValPlWf, 4), 0, meanValPl - cvFinalM.mae, 'placebo', `Random noise degrades both LOOCV (${meanValPl.toFixed(4)}) & WF (${meanValPlWf.toFixed(4)})`),
+    ablRow('Negative control: 5-seed FNV-1a placebo', M.roundTo(meanValPl, 4), M.roundTo(meanValPlMult, 2), M.roundTo(meanValPlWf, 4), M.roundTo(meanValPlWfMult, 2), meanValPl - cvFinalM.mae, 'placebo', `Random noise degrades both LOOCV (${meanValPl.toFixed(4)}) & WF (${meanValPlWf.toFixed(4)})`),
     ablRow('+ Category EB offset (τ=14, min=2)', cvCatChk.metrics.mae, cvCatChk.metrics.multMed, wfCatChk.metrics.mae, wfCatChk.metrics.multMed, cvCatChk.metrics.mae - cvFinalM.mae, 'dropped', 'Worsens LOOCV & WF after age+chain; kept in Peer Odds'),
-    ablRow('+ 7d TVL momentum (asinh g7/8)', cvG7Chk.metrics.mae, cvG7Chk.metrics.multMed, wfG7Chk.metrics.mae, wfG7Chk.metrics.multMed, cvG7Chk.metrics.mae - cvFinalM.mae, 'dropped', 'Worsens conditional LOOCV MAE; enters via Peer Odds'),
+    ablRow('+ 7d TVL momentum (asinh g7/8)', cvG7Chk.metrics.mae, cvG7Chk.metrics.multMed, wfG7Chk.metrics.mae, wfG7Chk.metrics.multMed, cvG7Chk.metrics.mae - cvFinalM.mae, 'dropped', 'Worsens conditional LOOCV MAE; drives Peer Odds (KEPT →)'),
   ];
 
   const sortedErrs = [...cvFinalRaw.errors].sort((a: number, b: number) => a - b);
@@ -618,16 +597,19 @@ function buildRadarOutputs(snapshot: Snapshot) {
     const high80 = Math.max(implied, Math.round(Math.exp(logCond + q90Log) * f.odds));
     const sibling = siblingMap.get(p.slug) || null;
     const [rankLo, rankHi] = bootRanges[idx]!;
-    const plan = M.buildStructuredFarmPlan({
+    const protoInput = {
       slug: p.slug, name: p.name, category: p.category, chains: p.chains,
       tvl_usd: p.tvl_usd, change_7d: p.change_7d, age_days: f.age,
       implied_value_usd: implied, sibling_token: sibling,
-    }, 2500, 0.10);
-
-    const sumStepUsd = M.roundTo(M.sum(plan.steps.map((s: any) => s.cost_usd)), 2);
-    const sumStepMin = M.sum(plan.steps.map((s: any) => s.active_min));
-    maxUsdDrift = Math.max(maxUsdDrift, Math.abs(sumStepUsd - plan.econ.total_cost_usd));
-    maxMinDrift = Math.max(maxMinDrift, Math.abs(sumStepMin - plan.econ.total_min));
+    };
+    const plan = M.buildStructuredFarmPlan(protoInput, 5000, 0.10);
+    for (const tierCap of [500, 5000, 25000, 100000]) {
+      const tp = tierCap === 5000 ? plan : M.buildStructuredFarmPlan(protoInput, tierCap, 0.10);
+      const sumStepUsd = M.roundTo(M.sum(tp.steps.map((s: any) => s.cost_usd)), 2);
+      const sumStepMin = M.sum(tp.steps.map((s: any) => s.active_min));
+      maxUsdDrift = Math.max(maxUsdDrift, Math.abs(sumStepUsd - tp.econ.total_cost_usd));
+      maxMinDrift = Math.max(maxMinDrift, Math.abs(sumStepMin - tp.econ.total_min));
+    }
 
     const nearestComps = selectNearestComps(p, liveComps, 3);
     const exactCompCount = nearestComps.filter((c: any) => c.match_tier === 'exact').length;
@@ -676,7 +658,7 @@ function buildRadarOutputs(snapshot: Snapshot) {
   return {
     board,
     radar: {
-      as_of: snapshot.as_of, source: snapshot.source, floor_usd: snapshot.floor_usd, model_version: 'huber-chaineb-v7',
+      as_of: snapshot.as_of, source: snapshot.source, floor_usd: snapshot.floor_usd, model_version: 'huber-chaineb-v8',
       market_median_7d: marketMedian7d, outflow_gate_7d: M.OUTFLOW_GATE,
       universe: {
         total_protocols: snapshot.protocols.length, live_token_total: liveAll.length,

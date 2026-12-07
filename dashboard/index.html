@@ -3,7 +3,7 @@
 <head>
 <meta charset="UTF-8">
 <meta name="viewport" content="width=device-width,initial-scale=1">
-<title>Token Launch Radar — Huber + Chain-EB Valuation &amp; Farm Verdicts</title>
+<title>Token Launch Radar v8 — Huber + Chain-EB Valuation &amp; Farm Verdicts</title>
 <link rel="stylesheet" href="app.css">
 </head>
 <body>
@@ -14,7 +14,7 @@
     <h1 class="title">Token Launch Radar</h1>
     <p class="sub">
       Browser-refitted Huber + Chain-EB valuation &times; entity-resolved peer odds,
-      double OOS validated, with reconciled farm plans.
+      two-test OOS validated, with 4-tier reconciled farm plans.
     </p>
   </div>
   <nav class="tabs" aria-label="Dashboard views">
@@ -26,28 +26,13 @@
 <section class="kpis" id="kpi-strip"></section>
 <section id="view-board" class="view active">
 <div class="toolbar" id="board-toolbar">
-  <div class="pills" id="cohort-pills">
-    <button class="pill active" data-cohort="all">All (<span id="cnt-all">0</span>)</button>
-    <button class="pill" data-cohort="watchlist">WL (<span id="cnt-wl">0</span>)</button>
-    <button class="pill" data-cohort="early">Early (<span id="cnt-early">0</span>)</button>
-    <button class="pill good" data-cohort="farm">FARM (<span id="cnt-farm">0</span>)</button>
-    <button class="pill good" data-cohort="early-farm">Early FARM (<span id="cnt-efarm">0</span>)</button>
-    <button class="pill amb" data-cohort="wait">WAIT (<span id="cnt-wait">0</span>)</button>
-    <button class="pill warn" data-cohort="sibling">SIB (<span id="cnt-sib">0</span>)</button>
-  </div>
+  <div class="pills" id="cohort-pills"></div>
   <div class="filters">
     <input id="q-in" type="search" placeholder="Search protocol, chain...">
     <select id="cat-sel"><option value="">All Categories</option></select>
     <select id="ch-sel"><option value="">All Chains</option></select>
-    <select id="sort-sel">
-      <option value="rank">Sort: Implied</option><option value="net_hr">Sort: Net $/hr</option>
-      <option value="cond">Sort: Cond MCap</option><option value="tvl">Sort: TVL</option>
-      <option value="odds">Sort: Peer %</option><option value="growth">Sort: 7d %</option>
-    </select>
-    <select id="cap-sel">
-      <option value="1000">$1k</option><option value="2500" selected>$2.5k</option>
-      <option value="5000">$5k</option><option value="10000">$10k</option>
-    </select>
+    <select id="sort-sel"></select>
+    <select id="cap-sel"></select>
     <button id="reset-btn" class="btn">Reset</button>
   </div>
 </div>
@@ -60,12 +45,16 @@
         <span><i class="dot d-sib"></i>Live sibling</span>
       </span>
     </div>
-    <div class="twrap">
+    <div class="fbar hidden" id="filter-bar"></div>
+    <div class="twrap" id="table-wrap">
       <table class="tbl">
         <thead><tr>
-          <th class="num"># / Boot</th><th>Protocol &amp; Category</th>
-          <th class="num">TVL / 7d</th><th class="num">Implied Value &amp; 80% CI</th>
-          <th class="num">Peer Rate</th><th class="num">Verdict / $/hr</th>
+          <th class="num sortable" data-sort="rank"># / Boot</th>
+          <th>Protocol &amp; Category</th>
+          <th class="num sortable" data-sort="tvl">TVL / 7d</th>
+          <th class="num sortable" data-sort="rank">Implied Value &amp; 80% CI</th>
+          <th class="num sortable" data-sort="odds">Peer Rate</th>
+          <th class="num sortable" data-sort="net_hr">Verdict / $/hr</th>
         </tr></thead>
         <tbody id="board-tb"></tbody>
       </table>
@@ -75,68 +64,13 @@
 </div>
 </section>
 <section id="view-audit" class="view">
-<div class="acharts">
-  <div class="panel">
-    <div class="phead">
-      <div><h2>Peer-Odds ROC &amp; Reliability</h2><p class="mut" id="odds-cap"></p></div>
-      <div class="legend">
-        <span><i class="dot d-comp"></i>10F</span><span><i class="dot d-wf"></i>WF</span>
-        <span><i class="dot d-wl"></i>5-Bin</span>
-      </div>
-    </div>
-    <div id="odds-chart" class="chost"></div>
-  </div>
-  <div class="panel">
-    <div class="phead">
-      <div><h2>Valuation OOS: Predicted vs Actual</h2><p class="mut" id="scatter-cap"></p></div>
-      <div class="legend">
-        <span><i class="dot d-comp"></i>LOOCV (<span id="lg-loo">0</span>)</span>
-        <span><i class="dot d-wl"></i>WF OOS (<span id="lg-wf">0</span>)</span>
-      </div>
-    </div>
-    <div id="oos-chart" class="chost"></div>
-  </div>
-  <div class="panel">
-    <div class="phead">
-      <div>
-        <h2>100-Bootstrap Rank Stability</h2>
-        <p class="mut">Top-10 10th&ndash;90th rank intervals (Mulberry32).</p>
-      </div>
-    </div>
-    <div id="boot-chart" class="chost"></div>
-  </div>
-</div>
-<div class="ledger-strip" id="ledger-strip"></div>
-<div class="atbls">
-  <div class="panel">
-    <div class="phead">
-      <div><h2>Conditional Valuation: LOOCV + Walk-Forward + Placebo</h2><p class="mut" id="val-sub"></p></div>
-    </div>
-    <table class="atbl">
-      <thead><tr>
-        <th>Specification</th><th class="num">LOOCV</th><th class="num">Med Err</th>
-        <th class="num">WF MAE</th><th class="num">WF Err</th><th>Gate</th>
-      </tr></thead>
-      <tbody id="val-tb"></tbody>
-    </table>
-  </div>
-  <div class="panel">
-    <div class="phead">
-      <div><h2>Peer Tokenization Odds: 10-Fold + Walk-Forward + Placebo</h2><p class="mut" id="odds-sub"></p></div>
-    </div>
-    <table class="atbl">
-      <thead><tr>
-        <th>Specification</th><th class="num">10F Brier</th><th class="num">10F AUC</th>
-        <th class="num">WF Brier</th><th class="num">WF AUC</th><th>Gate</th>
-      </tr></thead>
-      <tbody id="odds-tb"></tbody>
-    </table>
-  </div>
-</div>
+  <div class="acharts" id="audit-charts"></div>
+  <div class="ledger-strip" id="ledger-strip"></div>
+  <div class="atbls" id="audit-tables"></div>
 </section>
 <footer class="foot">
   <span>Browser-verified empirical estimates (conditional MCap &times; peer rate), never launch forecasts.</span>
-  <span class="mono" id="foot-ver">huber-chaineb-v7</span>
+  <span class="mono" id="foot-ver">huber-chaineb-v8</span>
 </footer>
 </div>
 <script src="../data.js"></script>
